@@ -324,3 +324,26 @@ body.sin-barras { padding-top: calc(env(safe-area-inset-top) + 8px); padding-bot
 .fila-cuenta .in-monto.tope { width: 110px; flex: none; margin: 0; min-height: 40px; padding: 8px 10px; text-align: right; border: 1px solid var(--linea); background: var(--fondo); border-radius: 10px; }
 .agregar-cat { margin-top: 10px; }
 .agregar-cat input { margin-bottom: 4px !important; }
+
+/* ---------- v2.1: saludo, límite de hoy y asistente ---------- */
+.saludo { padding: 4px 2px 12px; }
+.saludo h1 { margin: 0; font-size: 24px; letter-spacing: -.3px; }
+.saludo p { margin: 4px 0 0; color: var(--suave); font-size: 14px; }
+.pide-nombre { padding: 14px 16px; }
+.pide-nombre p { margin: 2px 0 10px; color: var(--suave); font-size: 14px; }
+.pide-nombre .fila2 { grid-template-columns: 1fr auto; }
+.pide-nombre .primario { margin: 0 0 10px; padding: 12px 18px; }
+.hero-mes { display: flex; justify-content: space-between; align-items: baseline; margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, .14); font-size: 14px; }
+.hero-mes span { opacity: .8; }
+.hero-mes b { font-size: 17px; }
+.consejos { padding-bottom: 6px; }
+.consejo { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid var(--linea); }
+.card-cab + .consejo, .card > .consejo:first-child { border-top: 0; }
+.c-emo { width: 36px; height: 36px; border-radius: 12px; background: var(--acento-bg); display: grid; place-items: center; font-size: 18px; flex: none; }
+.c-pasado .c-emo, .c-tope .c-emo, .c-ritmo .c-emo { background: var(--aviso-bg); }
+.consejo > div { flex: 1; min-width: 0; }
+.consejo b { display: block; font-size: 15px; }
+.consejo p { margin: 2px 0 6px; font-size: 14px; color: var(--suave); line-height: 1.45; }
+.consejo .btn-chico { margin: 2px 0 4px; }
+.chips.pct .chip { font-size: 12px; }
+.hero.ojo { background: #5b4313; }

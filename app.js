@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Calc;
   const CLAVE = 'gastos-app.v1';          // la clave no cambia entre versiones de datos: normalizar() migra
-  const VERSION_APP = '2.0.0';
+  const VERSION_APP = '2.1.0';
 
   let S = null;                 // estado (ver Calc.estadoVacio)
   let vista = 'inicio';
@@ -28,6 +28,25 @@
   const pct = (a, b) => b > 0 ? Math.round(a / b * 100) : 0;
   const plural = (n, s, p) => n + ' ' + (n === 1 ? s : (p || s + 's'));
   const fechaDefault = () => mesSel === C.mesActual() ? C.hoyISO() : mesSel + '-01';
+  const nombreCorto = () => ((S && S.config.nombre) || '').trim().split(/\s+/)[0] || '';
+  const conNombre = (txt, sep = ', ') => nombreCorto() ? txt + sep + nombreCorto() : txt;
+  function saludo() {
+    const h = new Date().getHours();
+    return h < 6 ? 'Buenas noches' : h < 13 ? 'Buenos días' : h < 20 ? 'Buenas tardes' : 'Buenas noches';
+  }
+  const FRASES = [
+    'Cada gasto que anotas es un paso hacia tu meta.',
+    'Págate primero: tu yo del futuro te lo va a agradecer.',
+    'Hoy es buen día para un día sin gastos.',
+    'No se trata de no gastar, sino de gastar en lo que importa.',
+    'Ahorrar poco todos los meses gana a ahorrar mucho una vez.',
+    'Antes de comprar algo, espera 24 horas. Si lo sigues queriendo, adelante.',
+    'Lo que no ves, no lo gastas: aparta el ahorro apenas te paguen.',
+    'Vas bien. Lo importante es no soltar el hábito.',
+    'Un café menos a la semana también suma.',
+    'Tu plata, tus reglas. Esta app solo te ayuda a cumplirlas.'
+  ];
+  const fraseDelDia = () => FRASES[Math.floor(Date.now() / 864e5) % FRASES.length];
 
   // ================================================================ persistencia
   function cargar() {
@@ -192,8 +211,8 @@
   function vBienvenida() {
     return `<div class="bienvenida">
       <div class="logo">$</div>
-      <h1>Tus gastos</h1>
-      <p>Anota cada gasto en segundos y mira cuánto te queda para el día a día, después de tus cuentas fijas y tus metas de ahorro.</p>
+      <h1>¡Hola! 👋</h1>
+      <p>Vamos a ordenar tu plata para que puedas ahorrar de verdad. Te tomará unos 3 minutos: tu sueldo, tus cuentas y cuánto quieres ahorrar.</p>
       <p class="chico">Todo queda guardado solo en este teléfono.</p>
       <button class="primario" data-act="empezar">Configurar desde cero</button>
       <button class="secundario" data-act="importar">Cargar un respaldo (archivo .json)</button>
@@ -226,8 +245,9 @@
       `<button type="button" class="chip" data-act="${act}" data-n="${esc(x[0])}" data-x="${esc(x[1] || '')}">${x[1] && act === 'a-sug-meta' ? esc(x[1]) + ' ' : '+ '}${esc(x[0])}</button>`).join('')}</div>` : '';
 
     switch (paso) {
-      case 0: return marco('¿Cuánto ganas al mes?', 'Tu sueldo líquido: lo que te llega a la cuenta. Si te varía, pon un promedio; después puedes ajustar cada mes.', `
+      case 0: return marco(nombreCorto() ? `Hola, ${esc(nombreCorto())} 👋` : '¡Hola! Partamos por ti', 'Primero tu sueldo líquido: lo que te llega a la cuenta. Si te varía, pon un promedio; después puedes ajustar cada mes.', `
         <div class="card">
+          <label class="campo"><span>¿Cómo te llamas?</span><input data-cfg="nombre" data-tipo="txt" value="${esc(c.nombre)}" placeholder="Tu nombre" autocomplete="name"></label>
           <label class="campo"><span>Sueldo líquido mensual</span><input class="in-monto grande" data-cfg="sueldo" inputmode="numeric" value="${c.sueldo ? P(c.sueldo) : ''}" placeholder="$0"></label>
           <label class="campo"><span>¿Te adelantan una parte a mitad de mes? ¿Cuánto?</span><input class="in-monto" data-cfg="quincena" inputmode="numeric" value="${c.quincena ? P(c.quincena) : ''}" placeholder="$0 si no">
             <small>Es parte del mismo sueldo, no plata extra: solo se muestra como aviso.</small></label>
@@ -277,11 +297,12 @@
         const ing = r.ingresos.total, rec = Math.round(ing * 0.2 / 1000) * 1000;
         const fondo = c.colchon * (r.totalFijos + r.totalCuotas);
         const usados = new Set(ms.map(x => x.nombre.toLowerCase()));
-        return marco('Tus metas de ahorro', `Lo que apartas apenas te pagan, antes de gastar. Lo recomendado es al menos el 20% del sueldo${rec ? ' (' + P(rec) + ')' : ''}. Puedes tener varias metas.`, `
-        <div class="aviso-meta ${total >= rec && rec ? 'ok' : ''}">Apartas ${P(total)} al mes${ing ? ` · ${pct(total, ing)}% de tu sueldo` : ''}</div>
+        return marco('Tus metas de ahorro', `Esto es lo más importante: apartar plata apenas te pagan, antes de gastar. Lo ideal es el 20% del sueldo${rec ? ' (' + P(rec) + ')' : ''}, pero si nunca has podido ahorrar, <b>parte con 5% o 10%</b> y súbelo después. Lo que cuenta es partir.`, `
+        <div class="aviso-meta ${total >= rec && rec ? 'ok' : ''}">Apartas ${P(total)} al mes${ing ? ` · ${pct(total, ing)}% de tu sueldo` : ''}${total && ing ? ` · en un año: ${P(total * 12)}` : ''}</div>
         ${chips(SUG_METAS.filter(([n]) => !usados.has(n.toLowerCase())), 'a-sug-meta')}
         <form id="a-meta" class="card caja-form" data-fondo="${fondo}">
           <div class="fila2 emoji-fila"><input name="emoji" value="🎯" maxlength="4" aria-label="Emoji"><input name="nombre" placeholder="Nombre de la meta" autocomplete="off"></div>
+          ${chipsPct('a-meta', ing)}
           <div class="fila2">${campoMonto('aporte', 0, 'Aporte al mes')}${campoMonto('objetivo', 0, 'Objetivo (opcional)')}</div>
           <small class="ayuda-form">Sin objetivo, es un ahorro que sigue cada mes. Con objetivo, la app te dice cuándo llegas.</small>
           <button class="secundario">Agregar meta</button>
@@ -310,7 +331,7 @@
       default: {
         const libre = r.ingresos.total - r.totalCuentas - r.meta;
         const lin = (l, v, cls = '') => `<div class="rep-lin ${cls}"><span>${l}</span><b>${v}</b></div>`;
-        return marco('¡Listo!', 'Así queda tu mes. Puedes cambiar cualquier cosa después desde la app.', `
+        return marco(conNombre('¡Listo') + '! 🎉', 'Así queda tu mes. Puedes cambiar cualquier cosa después desde la app.', `
         <section class="card reparto">
           ${lin('Sueldo', P(r.ingresos.total))}
           ${lin('Cuentas fijas', '−' + P(r.totalFijos))}
@@ -320,9 +341,14 @@
           ${lin('Topes por categoría', P(r.totalTopes))}
           ${lin('Sin asignar (colchón)', P(libre - r.totalTopes), libre - r.totalTopes < 0 ? 'rojo' : '')}
         </section>
-        <p class="nota">Para anotar un gasto, toca el botón <b>+</b> verde. Guarda un respaldo en Ajustes cada par de semanas.</p>`, 'Empezar a usar la app');
+        <div class="card consejos"><div class="consejo"><span class="c-emo">💡</span><div><b>Tres hábitos que hacen la diferencia</b>
+          <p>1. El día que te pagan, aparta tu ahorro antes de gastar.<br>2. Anota cada gasto apenas lo haces: toca el botón <b>+</b> verde.<br>3. Mira cada mañana cuánto <b>puedes gastar hoy</b>.</p></div></div></div>`, 'Empezar a usar la app');
       }
     }
+  }
+  function chipsPct(form, ingreso) {
+    if (!ingreso) return '';
+    return `<div class="chips sug pct">${[5, 10, 15, 20].map(p => `<button type="button" class="chip" data-act="pct-aporte" data-f="${form}" data-m="${Math.round(ingreso * p / 100 / 1000) * 1000}">${p}% · ${P(Math.round(ingreso * p / 100 / 1000) * 1000)}</button>`).join('')}</div>`;
   }
   function textoLibre(libre) {
     const asig = S.categorias.reduce((t, k) => t + k.tope, 0);
@@ -370,11 +396,22 @@
       ['gas', r.gastado], ['libre', Math.max(0, r.restante)]].filter(x => x[1] > 0);
     const lin = (l, v, cls = '', act = '') => `<${act ? `button data-act="${act}"` : 'div'} class="rep-lin ${cls}"><span>${l}</span><b>${v}</b></${act ? 'button' : 'div'}>`;
 
-    return `${avisoRespaldo}
-    <section class="hero ${r.restante < 0 ? 'neg' : ''}">
+    const tips = C.consejos(S, mesSel);
+    const cabecera = S.config.nombre
+      ? `<div class="saludo"><h1>${saludo()}, ${esc(nombreCorto())} 👋</h1><p>${fraseDelDia()}</p></div>`
+      : `<form id="f-nombre" class="card pide-nombre"><b>¿Cómo te llamas? 😊</b><p>Para saludarte como corresponde.</p>
+          <div class="fila2"><input name="nombre" placeholder="Tu nombre" autocomplete="name"><button class="primario">Listo</button></div></form>`;
+    const hoyBloque = r.estado === 'actual' && r.disponible > 0 ? `
+      <div class="hero-lbl">${r.quedaHoy >= 0 ? 'Hoy puedes gastar' : 'Hoy te pasaste por'}</div>
+      <div class="hero-monto">${P(Math.abs(r.quedaHoy))}</div>
+      <div class="hero-sub">${r.gastadoHoy ? `Llevas ${P(r.gastadoHoy)} de ${P(r.presupuestoHoy)} hoy` : `Tu límite de hoy es ${P(r.presupuestoHoy)}`}${r.quedaHoy < 0 ? ' · mañana se ajusta solo' : ''}</div>
+      <div class="hero-mes"><span>${r.restante < 0 ? 'Te pasaste en el mes por' : 'Te quedan en el mes'}</span><b>${P(Math.abs(r.restante))}</b></div>` : `
       <div class="hero-lbl">${r.restante < 0 ? 'Te pasaste por' : (r.estado === 'pasado' ? 'Te sobró' : 'Te quedan')}</div>
       <div class="hero-monto">${P(Math.abs(r.restante))}</div>
-      <div class="hero-sub">${sub}</div>
+      <div class="hero-sub">${sub}</div>`;
+    return `${cabecera}${avisoRespaldo}
+    <section class="hero ${r.restante < 0 ? 'neg' : (r.estado === 'actual' && r.disponible > 0 && r.quedaHoy < 0) ? 'ojo' : ''}">
+      ${hoyBloque}
       <div class="barra ${barraPct >= 100 ? 'llena' : barraPct >= 85 ? 'casi' : ''}"><i style="width:${barraPct}%"></i></div>
       <div class="hero-pie"><span>Gastado ${P(r.gastado)}</span><span>de ${P(Math.max(r.disponible, 0))}</span></div>
     </section>
@@ -388,6 +425,12 @@
         <small class="${metaOk ? 'ok' : 'pend'}">${r.apartado == null ? 'por apartar' : metaOk ? 'apartado ✓' : 'llevas ' + P(r.apartado)}</small></button>
     </div>
     ${nota ? `<p class="nota">${nota}</p>` : ''}
+
+    ${tips.length ? `<section class="card consejos">
+      <div class="card-cab"><h3>Tu asistente de ahorro</h3></div>
+      ${tips.slice(0, 3).map(c => `<div class="consejo c-${c.id}"><span class="c-emo">${c.emoji}</span><div><b>${esc(c.titulo)}</b><p>${esc(c.texto)}</p>
+        ${c.accion ? `<button class="btn-chico" data-act="${c.accion.act}" ${c.accion.monto ? `data-monto="${c.accion.monto}"` : ''}>${esc(c.accion.label)}</button>` : ''}</div></div>`).join('')}
+    </section>` : ''}
 
     <section class="card reparto">
       <div class="card-cab"><h3>Cómo se reparte tu plata</h3></div>
@@ -627,6 +670,8 @@
       <div class="hero-pie"><span>Total ahorrado ${P(a.total)}</span><span>${a.registrados ? `meta cumplida ${a.cumplidos} de ${a.registrados} meses` : ''}</span></div>
       ${S.metas.length ? '<button class="primario claro" data-act="aportar">Anotar aporte</button>' : ''}
     </section>
+    ${!a.total && !S.aportes.length ? `<section class="card consejos"><div class="consejo"><span class="c-emo">🌱</span><div>
+      <b>${conNombre('Tu primer ahorro empieza hoy')}</b><p>No importa si es poco. Aparta algo este mes, anótalo con «Aportar» y mira cómo crece. Ahorrar es un hábito: se entrena.</p></div></div></section>` : ''}
     ${activas.map(tarjeta).join('')}
     <button class="secundario" data-act="nueva-meta">+ Nueva meta de ahorro</button>
     ${a.movimientos.length ? `<section class="card"><div class="card-cab"><h3>Movimientos de ${mesMin(mesSel)}</h3></div>
@@ -652,7 +697,8 @@
       <input class="in-monto" data-cfg="${k}" inputmode="numeric" value="${P(c[k])}">${ayuda ? `<small>${ayuda}</small>` : ''}</label>`;
     return `<button class="primario" data-act="asistente">Asistente: configurar todo paso a paso</button>
     <section class="card">
-      <div class="card-cab"><h3>Tu sueldo</h3></div>
+      <div class="card-cab"><h3>Tú</h3></div>
+      <label class="campo"><span>Tu nombre</span><input data-cfg="nombre" data-tipo="txt" value="${esc(c.nombre)}" placeholder="Tu nombre" autocomplete="name"></label>
       ${num('sueldo', 'Sueldo líquido mensual', 'Se usa en todos los meses; un mes distinto se cambia tocando «Ingresos» en el Inicio.')}
       ${num('quincena', 'Adelanto de quincena', 'Solo informativo: es parte del mismo sueldo, no se suma ni se resta.')}
       <label class="campo"><span>Día de la quincena</span><input data-cfg="diaQuincena" data-tipo="n" inputmode="numeric" value="${c.diaQuincena}"></label>
@@ -808,6 +854,7 @@
     abrirHoja(nuevo ? 'Nueva meta de ahorro' : 'Editar meta', `<form id="f-meta" data-id="${m.id || ''}">
       ${nuevo ? `<div class="chips sug">${SUG_METAS.map(([n, e]) => `<button type="button" class="chip" data-act="sug-meta" data-n="${esc(n)}" data-x="${e}">${e} ${esc(n)}</button>`).join('')}</div>` : ''}
       <div class="fila2 emoji-fila"><input name="emoji" value="${esc(m.emoji)}" maxlength="4" aria-label="Emoji"><input name="nombre" value="${esc(m.nombre)}" placeholder="Nombre de la meta" autocomplete="off"></div>
+      ${chipsPct('f-meta', S.config.sueldo)}
       <label class="campo"><span>Aporte mensual</span>${campoMonto('aporte', m.aporte)}<small>Lo que apartas cada mes para esta meta. Se descuenta de lo disponible.</small></label>
       <label class="campo"><span>Objetivo (opcional)</span>${campoMonto('objetivo', m.objetivo)}<small id="sug-fondo" data-fondo="${S.config.colchon * (r.totalFijos + r.totalCuotas)}"></small></label>
       <div class="fila2">
@@ -824,7 +871,7 @@
     </form>`, nuevo ? '[name=nombre]' : null);
   }
 
-  function hojaAporte({ metaId, aporte } = {}) {
+  function hojaAporte({ metaId, aporte, monto } = {}) {
     if (!S.metas.length) return hojaMeta();
     const a = aporte || null;
     const activas = S.metas.filter(m => !m.hasta || m.hasta >= mesSel || (a && a.meta === m.id));
@@ -836,7 +883,7 @@
       <div class="segmento n2"><button type="button" class="${retiro ? '' : 'sel'}" data-act="elegir" data-campo="tipo" data-id="aporte">Aporte</button>
         <button type="button" class="${retiro ? 'sel' : ''}" data-act="elegir" data-campo="tipo" data-id="retiro">Retiro</button></div>
       <input type="hidden" name="tipo" value="${retiro ? 'retiro' : 'aporte'}">
-      <div class="monto-grande">${campoMonto('monto', a ? Math.abs(a.monto) : sugerido)}</div>
+      <div class="monto-grande">${campoMonto('monto', a ? Math.abs(a.monto) : (monto || sugerido))}</div>
       <label class="campo"><span>Meta</span><select name="meta">${activas.map(m => `<option value="${m.id}" ${m.id === sel ? 'selected' : ''}>${esc(m.emoji)} ${esc(m.nombre)}</option>`).join('')}</select></label>
       <div class="fila2"><input type="date" name="fecha" value="${a ? a.fecha : fechaDefault()}"><input name="nota" placeholder="Nota (opcional)" value="${esc(a ? a.nota || '' : '')}"></div>
       <button class="primario">${a ? 'Guardar cambios' : 'Guardar'}</button>
@@ -863,6 +910,12 @@
     const id = form.dataset.id;
     const v = n => (form.elements[n] ? form.elements[n].value.trim() : '');
     switch (form.id) {
+      case 'f-nombre': {
+        const n = v('nombre').slice(0, 40);
+        if (!n) return toast('Escribe tu nombre');
+        cambiar(() => { S.config.nombre = n; }, { msg: `¡Un gusto, ${n.split(/\s+/)[0]}! 😊` });
+        break;
+      }
       case 'f-gasto': {
         const monto = leerMonto(form, 'monto');
         if (!(monto > 0)) return toast('Escribe el monto');
@@ -875,7 +928,7 @@
           if (id) Object.assign(S.movs.find(m => m.id === id), datos);
           else S.movs.push(Object.assign({ id: C.nuevoId(), creado: Date.now() }, datos));
           mesSel = C.mesDe(datos.fecha);
-        }, { msg: id ? 'Gasto actualizado' : `Anotado: ${P(monto)} en ${catDe(datos.cat).nombre}` });
+        }, { msg: id ? 'Gasto actualizado' : mensajeGasto(monto) });
         break;
       }
       case 'f-pago': {
@@ -993,7 +1046,7 @@
         cambiar(() => {
           if (id) Object.assign(S.aportes.find(a => a.id === id), datos);
           else S.aportes.push(Object.assign({ id: C.nuevoId() }, datos));
-        }, { msg: monto < 0 ? 'Retiro anotado' : `Aporte de ${P(monto)} anotado` });
+        }, { msg: monto < 0 ? 'Retiro anotado. Cuando puedas, lo repones 💪' : mensajeAporte(datos.meta) });
         break;
       }
       case 'f-cat': case 'a-cat': {
@@ -1013,6 +1066,17 @@
     }
   }
   function enfocar(sel) { const el = $(sel); if (el) el.focus(); }
+  function mensajeGasto(monto) {
+    const r = C.resumenMes(S, C.mesActual());
+    if (C.mesDe(C.hoyISO()) !== mesSel || r.disponible <= 0) return `Anotado: ${P(monto)} ✓`;
+    return r.quedaHoy >= 0 ? `Anotado ✓ · Hoy te quedan ${P(r.quedaHoy)}` : `Anotado ✓ · Hoy vas ${P(-r.quedaHoy)} sobre tu límite`;
+  }
+  function mensajeAporte(metaId) {
+    const m = metaDe(metaId), saldo = m ? C.saldoMeta(S, m) : 0;
+    const total = S.metas.reduce((t, x) => t + C.saldoMeta(S, x), 0);
+    if (m && m.objetivo && saldo >= m.objetivo) return `🏆 ¡Cumpliste «${m.nombre}»! ` + conNombre('Felicitaciones', ', ') + '.';
+    return conNombre('¡Bien', ', ') + `! 🎉 Llevas ${P(total)} ahorrados`;
+  }
 
   // ================================================================ acciones
   function importar(file) {
@@ -1108,6 +1172,8 @@
     'reabrir-meta': b => { cerrarHoja(); cambiar(() => { metaDe(b.dataset.id).hasta = null; }, { msg: 'Meta reabierta' }); },
     'borrar-meta': b => { cerrarHoja(); cambiar(() => eliminarMeta(b.dataset.id), { conDeshacer: true, msg: 'Meta eliminada' }); },
     aportar: b => hojaAporte({ metaId: b.dataset.id }),
+    'pasar-sobrante': b => hojaAporte({ monto: Number(b.dataset.monto) }),
+    'pct-aporte': b => { const f = $('#' + b.dataset.f); if (f) { f.elements.aporte.value = P(Number(b.dataset.m)); f.elements.aporte.focus(); } },
     'editar-aporte': b => hojaAporte({ aporte: S.aportes.find(a => a.id === b.dataset.id) }),
     'borrar-aporte': b => { cerrarHoja(); cambiar(() => { S.aportes = S.aportes.filter(a => a.id !== b.dataset.id); }, { conDeshacer: true, msg: 'Movimiento eliminado' }); },
     'editar-cat': b => hojaCategoria(catDe(b.dataset.id)),
@@ -1187,6 +1253,7 @@
       const k = t.dataset.cfg;
       let val;
       if (t.type === 'checkbox') val = t.checked;
+      else if (t.dataset.tipo === 'txt') val = t.value.trim().slice(0, 40);
       else if (t.dataset.tipo === 'mes') val = t.value || S.config.inicio;
       else if (t.dataset.tipo === 'n') val = Math.max(1, parseInt(t.value, 10) || S.config[k]);
       else val = Math.max(0, C.parseMonto(t.value) || 0);

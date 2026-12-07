@@ -12,7 +12,7 @@ iniciales van aparte, en un archivo `.json` en OneDrive, y se cargan una vez des
 | Pantalla | Para qué |
 |---|---|
 | Asistente | Arma todo desde cero en el teléfono: sueldo, cuentas fijas, deudas, metas de ahorro y topes por categoría (con reparto automático). Se vuelve a abrir desde Ajustes sin perder datos |
-| Inicio | Cuánto te queda para el día a día y por día; cómo se reparte la plata (cuentas, cuotas, adicionales, ahorro, gastado); cuentas por pagar; avance por categoría |
+| Inicio | Saludo con tu nombre (se guarda solo en el teléfono, nunca en el código) · **cuánto puedes gastar hoy** · *Tu asistente de ahorro*: págate primero, ritmo de gasto, topes pasados, gastos hormiga, días sin gastar, proyección y sobrante del mes anterior al ahorro · cuánto te queda en el mes; cómo se reparte la plata (cuentas, cuotas, adicionales, ahorro, gastado); cuentas por pagar; avance por categoría |
 | + | Anotar un gasto: monto, categoría, y opcionalmente descripción, fecha, medio de pago y nota |
 | Gastos | **Lista** del mes por día con filtro por categoría · **Análisis**: comparación con el mes anterior, promedio diario, por categoría contra el tope, por medio de pago, gastos más grandes y los últimos 6 meses |
 | Cuentas | **Este mes** (marcar pagadas con el monto real) · **Fijas** (agregar, dar de baja desde un mes, eliminar del todo) · **Deudas** en cuotas · **Adicionales**: gastos puntuales de un mes, con opción de repetir cada año |

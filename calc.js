@@ -50,7 +50,7 @@
     return {
       v: VERSION_DATOS,
       config: {
-        sueldo: 0, quincena: 0, diaQuincena: 15, sumarCuotas: true, colchon: 3,
+        nombre: '', sueldo: 0, quincena: 0, diaQuincena: 15, sumarCuotas: true, colchon: 3,
         inicio: mesActual(hoy), ultimoRespaldo: null, configurado: false
       },
       categorias: CATEGORIAS_BASE.map(([nombre, emoji]) => ({ id: nuevoId(), nombre, emoji, tope: 0 })),
@@ -213,6 +213,9 @@
     if (mes === mesHoy) { estado = 'actual'; diasRestantes = diasDelMes(mes) - Number(hoyS.slice(8)) + 1; }
     else if (mes > mesHoy) { estado = 'futuro'; diasRestantes = diasDelMes(mes); }
     const porDia = diasRestantes > 0 ? Math.floor(Math.max(restante, 0) / diasRestantes) : 0;
+    // límite de hoy: lo que queda (sumando lo ya gastado hoy) repartido en los días que faltan, incluido hoy
+    const gastadoHoy = estado === 'actual' ? movs.filter(m => m.fecha === hoyS).reduce((t, m) => t + m.monto, 0) : 0;
+    const presupuestoHoy = estado === 'actual' ? Math.floor(Math.max(0, restante + gastadoHoy) / diasRestantes) : 0;
     const hayAportes = s.aportes.some(a => mesDe(a.fecha) === mes);
 
     return {
@@ -221,7 +224,7 @@
       pagadas: pagadas.length, pendientes: cuentas.length - pagadas.length,
       montoPendiente: cuentas.filter(c => !c.pago).reduce((t, c) => t + c.monto, 0),
       metas, meta, apartado: hayAportes ? aportesMes(s, mes) : null,
-      disponible, gastado, restante, diasRestantes, porDia, porCat,
+      disponible, gastado, restante, diasRestantes, porDia, porCat, gastadoHoy, presupuestoHoy, quedaHoy: presupuestoHoy - gastadoHoy,
       totalTopes: s.categorias.reduce((t, c) => t + c.tope, 0)
     };
   }
@@ -249,6 +252,58 @@
       total, totalPrev, n: movs.length, porCat, porMedio, top: movs.slice().sort((a, b) => b.monto - a.monto).slice(0, 5),
       promedioDiario: dias ? Math.round(total / dias) : 0, dias, historial
     };
+  }
+
+  // ------------------------------------------------------------ consejos para ahorrar
+  /** Mensajes del asistente para el Inicio, del más importante al menos. Cada uno: {id, emoji, titulo, texto, accion?}. */
+  function consejos(s, mes, hoy = new Date()) {
+    const r = resumenMes(s, mes, hoy), out = [];
+    const activas = s.metas.filter(m => vigente(m.desde, m.hasta, mes));
+    const total = s.metas.reduce((t, m) => t + saldoMeta(s, m), 0);
+    const ap = r.apartado || 0;
+    if (r.estado === 'pasado') {
+      if (r.restante > 0 && activas.length) out.push({ id: 'sobrante', emoji: '🎁', titulo: `Te sobraron ${fmtCLP(r.restante)} en ${nombreMes(mes, false).toLowerCase()}`,
+        texto: 'Si todavía los tienes, pásalos a tu ahorro: es plata que ya no necesitaste.', accion: { act: 'pasar-sobrante', label: 'Pasarlos a mi ahorro', monto: r.restante } });
+      return out;
+    }
+    if (r.estado === 'futuro') return out;
+    const dia = Number(hoyISO(hoy).slice(8)), dm = diasDelMes(mes);
+    if (!s.metas.some(m => !m.hasta)) {
+      const sug = Math.max(10000, Math.round(r.ingresos.total * 0.05 / 5000) * 5000);
+      out.push({ id: 'sin-meta', emoji: '🌱', titulo: 'Empecemos tu ahorro',
+        texto: `Crea una meta, aunque sea chica. Con ${fmtCLP(sug)} al mes, en un año juntas ${fmtCLP(sug * 12)}. Lo importante es partir.`,
+        accion: { act: 'nueva-meta', label: 'Crear mi primera meta' } });
+    } else if (r.meta > 0 && ap < r.meta) {
+      out.push({ id: 'pagate', emoji: '💪', titulo: `Págate primero: aparta ${fmtCLP(r.meta - ap)}`,
+        texto: ap > 0 ? `Ya llevas ${fmtCLP(ap)} este mes. Termina de apartarlo antes de gastar en otra cosa.`
+          : 'Apártalo apenas te paguen, en otra cuenta, antes de gastar. Lo que no ves, no lo gastas.',
+        accion: { act: 'aportar', label: 'Ya lo aparté' } });
+    } else if (r.meta > 0) {
+      out.push({ id: 'meta-ok', emoji: '🎉', titulo: '¡Tu ahorro del mes está listo!', texto: `Apartaste ${fmtCLP(ap)} este mes y llevas ${fmtCLP(total)} ahorrados en total. Así se hace.` });
+    }
+    if (r.restante < 0) {
+      out.push({ id: 'pasado', emoji: '🧯', titulo: 'Este mes te pasaste', texto: `Vas ${fmtCLP(-r.restante)} sobre lo disponible. Para no tocar tu ahorro, intenta tener días sin gastos lo que queda del mes.` });
+    } else if (r.disponible > 0 && dia >= 3 && r.gastado > r.disponible * (dia / dm) * 1.15) {
+      out.push({ id: 'ritmo', emoji: '🐢', titulo: 'Vas un poco rápido',
+        texto: `Llevas el ${Math.round(r.gastado / r.disponible * 100)}% de tu plata del mes y van el ${Math.round(dia / dm * 100)}% de los días. Si gastas hasta ${fmtCLP(r.porDia)} al día, llegas bien.` });
+    }
+    const sobre = r.porCat.filter(x => x.tope > 0 && x.gastado > x.tope).sort((a, b) => (b.gastado - b.tope) - (a.gastado - a.tope));
+    if (sobre.length) out.push({ id: 'tope', emoji: '⚠️', titulo: `${sobre[0].cat.nombre} pasó su tope`,
+      texto: `Vas ${fmtCLP(sobre[0].gastado - sobre[0].tope)} sobre lo que te propusiste${sobre.length > 1 ? ` (y ${sobre.length - 1} categoría${sobre.length > 2 ? 's' : ''} más)` : ''}. ¿Le bajamos un poco esta semana?` });
+    const chicos = movsMes(s, mes).filter(m => m.monto <= 5000);
+    if (chicos.length >= 5) {
+      const tc = chicos.reduce((t, m) => t + m.monto, 0);
+      out.push({ id: 'hormiga', emoji: '🐜', titulo: `Gastos hormiga: ${fmtCLP(tc)}`,
+        texto: `${chicos.length} gastos de menos de $5.000 este mes. Parecen poco, pero a este ritmo son unos ${fmtCLP(Math.round(tc / dia * 365 / 1000) * 1000)} al año.` });
+    }
+    const conGasto = new Set(movsMes(s, mes).map(m => m.fecha)).size;
+    const sinGasto = dia - [...new Set(movsMes(s, mes).map(m => m.fecha))].filter(f => f <= hoyISO(hoy)).length;
+    if (conGasto && sinGasto >= 2) out.push({ id: 'sin-gastos', emoji: '⭐', titulo: `${sinGasto} días sin gastar este mes`, texto: 'Cada día sin gastos es plata que se queda contigo. ¡Sigue así!' });
+    if (r.restante > 0 && dia >= 7 && r.gastado > 0) {
+      const proy = Math.round((r.disponible - r.gastado / dia * dm) / 1000) * 1000;
+      if (proy >= 10000) out.push({ id: 'proyeccion', emoji: '📈', titulo: `Si sigues así, te sobran ${fmtCLP(proy)}`, texto: 'A fin de mes pásalos a tu ahorro y avanzas más rápido.' });
+    }
+    return out;
   }
 
   // ------------------------------------------------------------ deudas
@@ -304,6 +359,6 @@
     VERSION_DATOS, CATEGORIAS_BASE, TIPOS_FIJO, MEDIOS,
     hoyISO, mesDe, mesActual, sumarMeses, mesesEntre, diasDelMes, nombreMes, nuevoId,
     estadoVacio, normalizar, cuentasMes, cuotasLiberadas, saldoMeta, detalleMetas, metaMes, aportesMes,
-    ingresosMes, movsMes, resumenMes, analisisMes, resumenAhorro, estadoDeuda, sugerirTopes, csvMovs, fmtCLP, parseMonto
+    ingresosMes, movsMes, resumenMes, analisisMes, consejos, resumenAhorro, estadoDeuda, sugerirTopes, csvMovs, fmtCLP, parseMonto
   };
 })(typeof window !== 'undefined' ? window : globalThis);
