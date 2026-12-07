@@ -3,13 +3,14 @@
 (function (root) {
   'use strict';
 
-  const VERSION_DATOS = 1;
+  const VERSION_DATOS = 2;
 
+  // nombre, emoji, peso para repartir el disponible
   const CATEGORIAS_BASE = [
-    ['Transporte', '🚌'], ['Comida fuera / delivery', '🍔'], ['Mercado extra', '🛒'],
-    ['Salud y farmacia', '💊'], ['Cuidado personal', '🧴'], ['Salidas y entretención', '🎉'],
-    ['Ropa y calzado', '👕'], ['Hogar', '🏠'], ['Suscripciones y apps', '📱'],
-    ['Regalos', '🎁'], ['Imprevistos', '⚡'], ['Otros', '•']
+    ['Transporte', '🚌', 60], ['Comida fuera / delivery', '🍔', 70], ['Mercado extra', '🛒', 30],
+    ['Salud y farmacia', '💊', 20], ['Cuidado personal', '🧴', 25], ['Salidas y entretención', '🎉', 70],
+    ['Ropa y calzado', '👕', 30], ['Hogar', '🏠', 20], ['Suscripciones y apps', '📱', 10],
+    ['Regalos', '🎁', 20], ['Imprevistos', '⚡', 40], ['Otros', '•', 20]
   ];
   const TIPOS_FIJO = ['Vivienda', 'Servicios básicos', 'Telecomunicaciones', 'Alimentación',
     'Transporte', 'Seguros', 'Suscripciones', 'Salud', 'Educación', 'Otros fijos'];
@@ -25,7 +26,7 @@
     m += n; a += Math.floor((m - 1) / 12); m = ((m - 1) % 12 + 12) % 12 + 1;
     return `${a}-${pad(m)}`;
   }
-  function mesesEntre(desde, hasta) {            // inclusive; [] si desde > hasta
+  function mesesEntre(desde, hasta) {            // inclusive
     const [a1, m1] = desde.split('-').map(Number), [a2, m2] = hasta.split('-').map(Number);
     return (a2 - a1) * 12 + (m2 - m1) + 1;
   }
@@ -49,28 +50,50 @@
     return {
       v: VERSION_DATOS,
       config: {
-        sueldo: 0, quincena: 0, diaQuincena: 15, meta: 0, sumarCuotas: true,
-        colchon: 3, inicio: mesActual(hoy), ahorroInicial: 0, ultimoRespaldo: null
+        sueldo: 0, quincena: 0, diaQuincena: 15, sumarCuotas: true, colchon: 3,
+        inicio: mesActual(hoy), ultimoRespaldo: null, configurado: false
       },
       categorias: CATEGORIAS_BASE.map(([nombre, emoji]) => ({ id: nuevoId(), nombre, emoji, tope: 0 })),
-      fijos: [], deudas: [], pagos: {}, movs: [], ingresos: {}, ahorro: {}
+      fijos: [], deudas: [], adicionales: [], pagos: {}, movs: [], ingresos: {}, metas: [], aportes: []
     };
   }
 
-  /** Completa campos faltantes y descarta lo que no sirve. Lanza Error si no es un respaldo válido. */
+  /** v1 tenía una sola meta mensual (config.meta) y lo apartado por mes en `ahorro`. */
+  function migrarV1(s, e) {
+    const ah = e.ahorro || {}, cfg = e.config || {};
+    const meses = Object.keys(ah).filter(m => ah[m] > 0);
+    if (cfg.meta > 0 || cfg.ahorroInicial > 0 || meses.length) {
+      const m = { id: nuevoId(), nombre: 'Ahorro mensual', emoji: '🐷', objetivo: 0, aporte: cfg.meta || 0,
+        saldoInicial: cfg.ahorroInicial || 0, fecha: null, desde: s.config.inicio, hasta: null, principal: true };
+      s.metas.push(m);
+      meses.sort().forEach(mes => s.aportes.push({ id: nuevoId(), meta: m.id, fecha: mes + '-01', monto: ah[mes], nota: '' }));
+    }
+    delete s.ahorro; delete s.config.meta; delete s.config.ahorroInicial;
+    s.config.configurado = true;
+  }
+
+  /** Completa campos faltantes y migra versiones viejas. Lanza Error si no es un respaldo válido. */
   function normalizar(e) {
     if (!e || typeof e !== 'object' || !e.config || !Array.isArray(e.categorias))
       throw new Error('El archivo no es un respaldo de esta app.');
     if (e.v > VERSION_DATOS) throw new Error('El respaldo es de una versión más nueva de la app.');
     const base = estadoVacio();
     const s = Object.assign({}, base, e);
-    s.v = VERSION_DATOS;
     s.config = Object.assign({}, base.config, e.config);
-    for (const k of ['fijos', 'deudas', 'movs']) s[k] = Array.isArray(e[k]) ? e[k] : [];
-    for (const k of ['pagos', 'ingresos', 'ahorro']) s[k] = e[k] && typeof e[k] === 'object' ? e[k] : {};
+    for (const k of ['fijos', 'deudas', 'movs', 'adicionales', 'metas', 'aportes']) s[k] = Array.isArray(e[k]) ? e[k] : [];
+    for (const k of ['pagos', 'ingresos']) s[k] = e[k] && typeof e[k] === 'object' ? e[k] : {};
+    if (!e.v || e.v < 2) migrarV1(s, e);
+    s.v = VERSION_DATOS;
     s.categorias.forEach(c => { c.id = c.id || nuevoId(); c.tope = Number(c.tope) || 0; c.emoji = c.emoji || '•'; });
     s.fijos.forEach(f => { f.id = f.id || nuevoId(); f.desde = f.desde || s.config.inicio; f.hasta = f.hasta || null; });
     s.deudas.forEach(d => { d.id = d.id || nuevoId(); d.inicio = d.inicio || null; d.fin = d.fin || null; });
+    s.adicionales.forEach(a => { a.id = a.id || nuevoId(); a.monto = Math.round(Number(a.monto) || 0); });
+    s.metas.forEach(m => {
+      m.id = m.id || nuevoId(); m.emoji = m.emoji || '🎯';
+      for (const k of ['objetivo', 'aporte', 'saldoInicial']) m[k] = Math.round(Number(m[k]) || 0);
+      m.desde = m.desde || s.config.inicio; m.hasta = m.hasta || null; m.fecha = m.fecha || null; m.principal = !!m.principal;
+    });
+    s.aportes.forEach(a => { a.id = a.id || nuevoId(); a.monto = Math.round(Number(a.monto) || 0); });
     s.movs.forEach(m => { m.id = m.id || nuevoId(); m.monto = Math.round(Number(m.monto) || 0); });
     return s;
   }
@@ -78,16 +101,18 @@
   // ------------------------------------------------------------ cuentas del mes
   const vigente = (desde, hasta, mes) => (!desde || mes >= desde) && (!hasta || mes <= hasta);
 
-  /** Fijos del hogar + cuotas de deudas vigentes en el mes, con su estado de pago. */
+  /** Cuentas fijas + cuotas vigentes + gastos adicionales del mes, con su estado de pago. */
   function cuentasMes(s, mes) {
     const pagos = s.pagos[mes] || {};
     const fijos = s.fijos.filter(f => vigente(f.desde, f.hasta, mes))
-      .map(f => ({ key: 'f:' + f.id, ref: f, esCuota: false, nombre: f.nombre, tipo: f.tipo, plan: f.monto, dia: f.dia || null }));
+      .map(f => ({ key: 'f:' + f.id, ref: f, clase: 'fijo', nombre: f.nombre, tipo: f.tipo, plan: f.monto, dia: f.dia || null }));
     const cuotas = s.deudas.filter(d => vigente(d.inicio, d.fin, mes))
-      .map(d => ({ key: 'd:' + d.id, ref: d, esCuota: true, nombre: d.nombre, tipo: 'Deudas y cuotas', plan: d.cuota, dia: d.dia || null }));
-    return fijos.concat(cuotas).map(c => {
+      .map(d => ({ key: 'd:' + d.id, ref: d, clase: 'cuota', nombre: d.nombre, tipo: 'Cuota', plan: d.cuota, dia: d.dia || null }));
+    const adic = s.adicionales.filter(a => a.mes === mes)
+      .map(a => ({ key: 'a:' + a.id, ref: a, clase: 'adicional', nombre: a.nombre, tipo: 'Gasto adicional', plan: a.monto, dia: null }));
+    return fijos.concat(cuotas, adic).map(c => {
       const p = pagos[c.key] || null;
-      return Object.assign(c, { pago: p, monto: p && p.monto != null ? p.monto : c.plan });
+      return Object.assign(c, { esCuota: c.clase === 'cuota', pago: p, monto: p && p.monto != null ? p.monto : c.plan });
     });
   }
 
@@ -96,11 +121,62 @@
     return s.deudas.filter(d => d.fin && d.fin < mes && d.fin >= s.config.inicio);
   }
 
-  function metaMes(s, mes) {
-    const extra = s.config.sumarCuotas ? cuotasLiberadas(s, mes).reduce((t, d) => t + d.cuota, 0) : 0;
-    return s.config.meta + extra;
+  // ------------------------------------------------------------ ahorro
+  /** Saldo de una meta: inicial + aportes (− retiros) con fecha anterior a `antesDe` (o todos). */
+  function saldoMeta(s, m, antesDe) {
+    return m.saldoInicial + s.aportes.filter(a => a.meta === m.id && (!antesDe || a.fecha < antesDe))
+      .reduce((t, a) => t + a.monto, 0);
   }
 
+  /** Lo que corresponde apartar en el mes para cada meta. */
+  function detalleMetas(s, mes) {
+    const items = s.metas.filter(m => vigente(m.desde, m.hasta, mes)).map(m => {
+      const saldo = saldoMeta(s, m, mes + '-01');
+      const falta = m.objetivo > 0 ? Math.max(0, m.objetivo - saldo) : Infinity;
+      return { meta: m, completa: falta === 0, monto: Math.min(m.aporte, falta), extra: 0 };
+    });
+    if (s.config.sumarCuotas) {
+      const lib = cuotasLiberadas(s, mes).reduce((t, d) => t + d.cuota, 0);
+      const p = items.find(i => i.meta.principal && !i.completa) || items.find(i => !i.completa);
+      if (lib && p) { p.extra = lib; p.monto += lib; }
+    }
+    return items;
+  }
+  const metaMes = (s, mes) => detalleMetas(s, mes).reduce((t, i) => t + i.monto, 0);
+  const aportesMes = (s, mes, metaId) => s.aportes
+    .filter(a => mesDe(a.fecha) === mes && (!metaId || a.meta === metaId)).reduce((t, a) => t + a.monto, 0);
+
+  function resumenAhorro(s, mes, hoy = new Date()) {
+    const ref = mesActual(hoy) > mes ? mesActual(hoy) : mes;
+    const det = detalleMetas(s, mes);
+    const metas = s.metas.map(m => {
+      const saldo = saldoMeta(s, m);
+      const falta = m.objetivo > 0 ? Math.max(0, m.objetivo - saldo) : null;
+      const d = det.find(i => i.meta === m);
+      const r = { meta: m, saldo, falta, pct: m.objetivo > 0 ? Math.min(1, saldo / m.objetivo) : null,
+        activa: vigente(m.desde, m.hasta, mes), delMes: d ? d.monto : 0, extra: d ? d.extra : 0,
+        aportadoMes: aportesMes(s, mes, m.id), llegaEn: null, necesario: null };
+      if (falta > 0 && m.aporte > 0) r.llegaEn = sumarMeses(ref, Math.ceil(falta / m.aporte) - 1);
+      if (falta > 0 && m.fecha) {
+        const n = m.fecha >= ref ? mesesEntre(ref, m.fecha) : 0;
+        r.necesario = n > 0 ? Math.ceil(falta / n) : falta;
+      }
+      return r;
+    });
+    const filas = [];
+    for (let m = s.config.inicio; m <= mes; m = sumarMeses(m, 1)) {
+      const hay = s.aportes.some(a => mesDe(a.fecha) === m);
+      filas.push({ mes: m, meta: metaMes(s, m), apartado: hay ? aportesMes(s, m) : null });
+    }
+    const reg = filas.filter(f => f.apartado != null);
+    return {
+      metas, total: metas.reduce((t, x) => t + x.saldo, 0), filas: filas.reverse(),
+      cumplidos: reg.filter(f => f.apartado >= f.meta).length, registrados: reg.length,
+      movimientos: s.aportes.filter(a => mesDe(a.fecha) === mes).sort((a, b) => b.fecha.localeCompare(a.fecha))
+    };
+  }
+
+  // ------------------------------------------------------------ resumen del mes
   function ingresosMes(s, mes) {
     const im = s.ingresos[mes] || {};
     const sueldo = im.sueldo != null ? im.sueldo : s.config.sueldo;
@@ -115,11 +191,12 @@
   function resumenMes(s, mes, hoy = new Date()) {
     const ing = ingresosMes(s, mes);
     const cuentas = cuentasMes(s, mes);
-    const totalFijos = cuentas.reduce((t, c) => t + c.monto, 0);
-    const totalCuotas = cuentas.filter(c => c.esCuota).reduce((t, c) => t + c.monto, 0);
+    const suma = cl => cuentas.filter(c => c.clase === cl).reduce((t, c) => t + c.monto, 0);
+    const totalCuentas = cuentas.reduce((t, c) => t + c.monto, 0);
     const pagadas = cuentas.filter(c => c.pago);
-    const meta = metaMes(s, mes);
-    const disponible = ing.total - totalFijos - meta;          // para el día a día
+    const metas = detalleMetas(s, mes);
+    const meta = metas.reduce((t, i) => t + i.monto, 0);
+    const disponible = ing.total - totalCuentas - meta;          // para el día a día
     const movs = movsMes(s, mes);
     const gastado = movs.reduce((t, m) => t + m.monto, 0);
     const restante = disponible - gastado;
@@ -136,15 +213,41 @@
     if (mes === mesHoy) { estado = 'actual'; diasRestantes = diasDelMes(mes) - Number(hoyS.slice(8)) + 1; }
     else if (mes > mesHoy) { estado = 'futuro'; diasRestantes = diasDelMes(mes); }
     const porDia = diasRestantes > 0 ? Math.floor(Math.max(restante, 0) / diasRestantes) : 0;
+    const hayAportes = s.aportes.some(a => mesDe(a.fecha) === mes);
 
-    const apartado = s.ahorro[mes];
     return {
-      mes, estado, ingresos: ing, cuentas, totalFijos, totalCuotas,
+      mes, estado, ingresos: ing, cuentas,
+      totalFijos: suma('fijo'), totalCuotas: suma('cuota'), totalAdicionales: suma('adicional'), totalCuentas,
       pagadas: pagadas.length, pendientes: cuentas.length - pagadas.length,
       montoPendiente: cuentas.filter(c => !c.pago).reduce((t, c) => t + c.monto, 0),
-      meta, apartado: apartado == null ? null : apartado,
+      metas, meta, apartado: hayAportes ? aportesMes(s, mes) : null,
       disponible, gastado, restante, diasRestantes, porDia, porCat,
       totalTopes: s.categorias.reduce((t, c) => t + c.tope, 0)
+    };
+  }
+
+  /** Detalle para la pestaña Análisis de Gastos. */
+  function analisisMes(s, mes, hoy = new Date()) {
+    const movs = movsMes(s, mes), prev = movsMes(s, sumarMeses(mes, -1));
+    const total = movs.reduce((t, m) => t + m.monto, 0), totalPrev = prev.reduce((t, m) => t + m.monto, 0);
+    const sumaPor = (lista, f) => lista.reduce((o, m) => { const k = f(m); o[k] = (o[k] || 0) + m.monto; return o; }, {});
+    const gCat = sumaPor(movs, m => m.cat), gCatPrev = sumaPor(prev, m => m.cat), nCat = {};
+    movs.forEach(m => { nCat[m.cat] = (nCat[m.cat] || 0) + 1; });
+    const porCat = s.categorias.map(c => ({ cat: c, gastado: gCat[c.id] || 0, prev: gCatPrev[c.id] || 0, n: nCat[c.id] || 0, tope: c.tope }))
+      .filter(x => x.gastado || x.prev).sort((a, b) => b.gastado - a.gastado);
+    const gMed = sumaPor(movs, m => m.medio || 'Sin medio');
+    const porMedio = Object.keys(gMed).map(k => ({ medio: k, gastado: gMed[k] })).sort((a, b) => b.gastado - a.gastado);
+    const hoyS = hoyISO(hoy);
+    const dias = mes === mesDe(hoyS) ? Number(hoyS.slice(8)) : (mes < mesDe(hoyS) ? diasDelMes(mes) : 0);
+    const historial = [];
+    for (let i = 5; i >= 0; i--) {
+      const m = sumarMeses(mes, -i), r = resumenMes(s, m, hoy);
+      historial.push({ mes: m, ingresos: r.ingresos.total, cuentas: r.totalCuentas, variable: r.gastado,
+        ahorro: r.apartado || 0, disponible: r.disponible });
+    }
+    return {
+      total, totalPrev, n: movs.length, porCat, porMedio, top: movs.slice().sort((a, b) => b.monto - a.monto).slice(0, 5),
+      promedioDiario: dias ? Math.round(total / dias) : 0, dias, historial
     };
   }
 
@@ -163,17 +266,15 @@
     return r;
   }
 
-  // ------------------------------------------------------------ ahorro
-  function resumenAhorro(s, hasta) {
-    const meses = [];
-    for (let m = s.config.inicio; m <= hasta; m = sumarMeses(m, 1)) meses.push(m);
-    const filas = meses.map(m => ({ mes: m, meta: metaMes(s, m), apartado: s.ahorro[m] == null ? null : s.ahorro[m] }));
-    const acumulado = s.config.ahorroInicial + filas.reduce((t, f) => t + (f.apartado || 0), 0);
-    const fijosMes = cuentasMes(s, hasta).reduce((t, c) => t + c.monto, 0);
-    const objetivoFondo = s.config.colchon * fijosMes;
-    const conRegistro = filas.filter(f => f.apartado != null);
-    const cumplidos = conRegistro.filter(f => f.apartado >= f.meta).length;
-    return { filas: filas.reverse(), acumulado, objetivoFondo, fijosMes, cumplidos, registrados: conRegistro.length };
+  // ------------------------------------------------------------ topes sugeridos
+  /** Reparte el 90% de lo disponible entre las categorías, según su peso (el 10% queda de colchón). */
+  function sugerirTopes(s, disponible) {
+    const peso = c => { const b = CATEGORIAS_BASE.find(x => x[0] === c.nombre); return b ? b[2] : 20; };
+    const total = s.categorias.reduce((t, c) => t + peso(c), 0);
+    const reparto = Math.max(0, disponible) * 0.9;
+    const out = {};
+    s.categorias.forEach(c => { out[c.id] = total ? Math.floor(reparto * peso(c) / total / 1000) * 1000 : 0; });
+    return out;
   }
 
   // ------------------------------------------------------------ exportar
@@ -202,7 +303,7 @@
   root.Calc = {
     VERSION_DATOS, CATEGORIAS_BASE, TIPOS_FIJO, MEDIOS,
     hoyISO, mesDe, mesActual, sumarMeses, mesesEntre, diasDelMes, nombreMes, nuevoId,
-    estadoVacio, normalizar, cuentasMes, cuotasLiberadas, metaMes, ingresosMes, movsMes,
-    resumenMes, estadoDeuda, resumenAhorro, csvMovs, fmtCLP, parseMonto
+    estadoVacio, normalizar, cuentasMes, cuotasLiberadas, saldoMeta, detalleMetas, metaMes, aportesMes,
+    ingresosMes, movsMes, resumenMes, analisisMes, resumenAhorro, estadoDeuda, sugerirTopes, csvMovs, fmtCLP, parseMonto
   };
 })(typeof window !== 'undefined' ? window : globalThis);

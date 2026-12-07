@@ -11,20 +11,25 @@ iniciales van aparte, en un archivo `.json` en OneDrive, y se cargan una vez des
 
 | Pantalla | Para qué |
 |---|---|
-| Inicio | Cuánto te queda para el día a día y cuánto por día hasta fin de mes; cuentas por pagar; avance por categoría contra su tope |
+| Asistente | Arma todo desde cero en el teléfono: sueldo, cuentas fijas, deudas, metas de ahorro y topes por categoría (con reparto automático). Se vuelve a abrir desde Ajustes sin perder datos |
+| Inicio | Cuánto te queda para el día a día y por día; cómo se reparte la plata (cuentas, cuotas, adicionales, ahorro, gastado); cuentas por pagar; avance por categoría |
 | + | Anotar un gasto: monto, categoría, y opcionalmente descripción, fecha, medio de pago y nota |
-| Gastos | Lista del mes agrupada por día, con filtro por categoría. Se toca un gasto para editarlo o borrarlo |
-| Cuentas | Cuentas fijas del mes (se marcan pagadas con el monto real) y deudas en cuotas |
-| Ahorro | Meta del mes, lo apartado de verdad, total ahorrado y fondo de emergencia |
-| Ajustes (⚙) | Sueldo, quincena, meta, categorías y topes, respaldo, CSV para Excel |
+| Gastos | **Lista** del mes por día con filtro por categoría · **Análisis**: comparación con el mes anterior, promedio diario, por categoría contra el tope, por medio de pago, gastos más grandes y los últimos 6 meses |
+| Cuentas | **Este mes** (marcar pagadas con el monto real) · **Fijas** (agregar, dar de baja desde un mes, eliminar del todo) · **Deudas** en cuotas · **Adicionales**: gastos puntuales de un mes, con opción de repetir cada año |
+| Ahorro | Varias metas, cada una con aporte mensual, objetivo y fecha opcionales: avance, cuándo llegas a este ritmo y cuánto necesitas al mes para llegar a tiempo. Aportes y retiros |
+| Ajustes (⚙) | Sueldo, quincena, categorías y topes, respaldo, CSV para Excel |
 
-**Disponible para el día a día = ingresos − cuentas fijas y cuotas − meta de ahorro.**
-Las mismas reglas de la planilla:
+**Disponible para el día a día = ingresos − cuentas fijas − cuotas − gastos adicionales − aportes a metas.**
+Reglas que vienen de la planilla:
 - La quincena es parte del mismo sueldo, no un ingreso extra. Solo se muestra como aviso.
 - Las cuotas de una deuda aparecen solas cada mes y se apagan después de la última. Cuando
-  una termina, su cuota se suma a la meta de ahorro (se puede desactivar en Ajustes).
+  una termina, su cuota se suma a la meta *principal* (se puede desactivar en Ajustes).
 - Que una cuenta esté pagada depende del mes: marcarla pagada en diciembre no la deja pagada en enero.
-- Una cuenta fija que se da de baja deja de cobrarse desde el mes elegido, y el historial anterior no cambia.
+- Una cuenta fija o una meta que se da de baja deja de contar desde el mes elegido, y el historial anterior no cambia.
+- Una meta con objetivo deja de pedir aporte cuando se cumple, y el último mes pide solo lo que falta.
+
+**Formato de datos:** versión 2. Un respaldo de la versión 1 (una sola meta en `config.meta`)
+se convierte solo al cargarlo: queda como la meta «Ahorro mensual» con sus aportes.
 
 ## Archivos
 
