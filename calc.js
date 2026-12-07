@@ -50,11 +50,12 @@
     return {
       v: VERSION_DATOS,
       config: {
-        nombre: '', sueldo: 0, quincena: 0, diaQuincena: 15, sumarCuotas: true, colchon: 3,
+        nombre: '', sueldo: 0, quincena: 0, diaQuincena: 15, diaPago: 0, sumarCuotas: true, colchon: 3,
         inicio: mesActual(hoy), ultimoRespaldo: null, configurado: false
       },
       categorias: CATEGORIAS_BASE.map(([nombre, emoji]) => ({ id: nuevoId(), nombre, emoji, tope: 0 })),
-      fijos: [], deudas: [], adicionales: [], pagos: {}, movs: [], ingresos: {}, metas: [], aportes: []
+      fijos: [], deudas: [], adicionales: [], pagos: {}, movs: [], ingresos: {}, metas: [], aportes: [],
+      retos: [], seguimiento: { revision: null, cierre: null, avisoPago: null }
     };
   }
 
@@ -80,7 +81,8 @@
     const base = estadoVacio();
     const s = Object.assign({}, base, e);
     s.config = Object.assign({}, base.config, e.config);
-    for (const k of ['fijos', 'deudas', 'movs', 'adicionales', 'metas', 'aportes']) s[k] = Array.isArray(e[k]) ? e[k] : [];
+    for (const k of ['fijos', 'deudas', 'movs', 'adicionales', 'metas', 'aportes', 'retos']) s[k] = Array.isArray(e[k]) ? e[k] : [];
+    s.seguimiento = Object.assign({}, base.seguimiento, e.seguimiento || {});
     for (const k of ['pagos', 'ingresos']) s[k] = e[k] && typeof e[k] === 'object' ? e[k] : {};
     if (!e.v || e.v < 2) migrarV1(s, e);
     s.v = VERSION_DATOS;
@@ -306,6 +308,180 @@
     return out;
   }
 
+  // ------------------------------------------------------------ seguimiento: límite diario, racha, retos
+  function sumarDias(fecha, n) {
+    const d = new Date(fecha + 'T12:00:00'); d.setDate(d.getDate() + n); return hoyISO(d);
+  }
+  /** Lunes de la semana de una fecha. */
+  function lunesDe(fecha) {
+    const d = new Date(fecha + 'T12:00:00'); const w = (d.getDay() + 6) % 7; return sumarDias(fecha, -w);
+  }
+
+  /** Día a día del mes hasta `hastaDia`: límite que tenía cada día (como lo calcula el Inicio) y si se cumplió. */
+  function cumplimientoDias(s, mes, hastaDia) {
+    const r = resumenMes(s, mes, new Date(0));
+    const dm = diasDelMes(mes), porFecha = {};
+    movsMes(s, mes).forEach(m => { porFecha[m.fecha] = (porFecha[m.fecha] || 0) + m.monto; });
+    const out = []; let acum = 0;
+    for (let d = 1; d <= Math.min(hastaDia, dm); d++) {
+      const f = `${mes}-${pad(d)}`, g = porFecha[f] || 0;
+      const limite = Math.floor(Math.max(0, r.disponible - acum) / (dm - d + 1));
+      out.push({ fecha: f, gastado: g, limite, ok: g <= limite });
+      acum += g;
+    }
+    return out;
+  }
+  /** Días seguidos (hasta ayer) cumpliendo el límite diario. Solo cuenta desde que hay gastos anotados. */
+  function racha(s, hoy = new Date()) {
+    if (!s.movs.length) return 0;
+    const primero = s.movs.reduce((a, m) => m.fecha < a ? m.fecha : a, '9999');
+    let f = sumarDias(hoyISO(hoy), -1), n = 0, cache = {};
+    while (f >= primero && mesDe(f) >= s.config.inicio) {
+      const mes = mesDe(f);
+      cache[mes] = cache[mes] || cumplimientoDias(s, mes, 31);
+      const d = cache[mes][Number(f.slice(8)) - 1];
+      if (!d || !d.ok) break;
+      n++; f = sumarDias(f, -1);
+    }
+    return n;
+  }
+  function diasDeSemana(lunes) { return Array.from({ length: 7 }, (_, i) => sumarDias(lunes, i)); }
+  function cumplimientoSemana(s, lunes, hoy = new Date()) {
+    const hoyS = hoyISO(hoy), cache = {};
+    return diasDeSemana(lunes).filter(f => f <= hoyS).map(f => {
+      const mes = mesDe(f);
+      cache[mes] = cache[mes] || cumplimientoDias(s, mes, 31);
+      return cache[mes][Number(f.slice(8)) - 1];
+    });
+  }
+
+  /** Resumen de una semana (lunes a domingo). */
+  function resumenSemana(s, lunes, hoy = new Date()) {
+    const dias = diasDeSemana(lunes), fin = dias[6];
+    const movs = s.movs.filter(m => m.fecha >= lunes && m.fecha <= fin);
+    const gastado = movs.reduce((t, m) => t + m.monto, 0);
+    const dc = cumplimientoSemana(s, lunes, hoy);
+    const porCat = {};
+    movs.forEach(m => { porCat[m.cat] = (porCat[m.cat] || 0) + m.monto; });
+    const top = Object.keys(porCat).sort((a, b) => porCat[b] - porCat[a])[0];
+    const conGasto = new Set(movs.map(m => m.fecha));
+    return {
+      lunes, fin, gastado, n: movs.length, limite: dc.reduce((t, d) => t + d.limite, 0),
+      diasOk: dc.filter(d => d.ok).length, diasContados: dc.length,
+      sinGasto: dc.filter(d => !conGasto.has(d.fecha)).length,
+      topCat: top ? { cat: s.categorias.find(c => c.id === top) || { nombre: 'Sin categoría', emoji: '?' }, gastado: porCat[top] } : null,
+      chicos: movs.filter(m => m.monto <= 5000).length
+    };
+  }
+
+  /** Retos posibles para la semana que parte el `lunes`, según las 4 semanas anteriores. */
+  function proponerRetos(s, lunes) {
+    const out = [], desde = sumarDias(lunes, -28);
+    const prev = s.movs.filter(m => m.fecha >= desde && m.fecha < lunes);
+    const porCat = {};
+    prev.forEach(m => { porCat[m.cat] = (porCat[m.cat] || 0) + m.monto; });
+    const cats = Object.keys(porCat).map(id => ({ cat: s.categorias.find(c => c.id === id), sem: porCat[id] / 4 }))
+      .filter(x => x.cat && x.sem >= 5000).sort((a, b) => b.sem - a.sem);
+    if (cats[0]) {
+      const monto = Math.max(1000, Math.round(cats[0].sem * 0.8 / 1000) * 1000);
+      out.push({ tipo: 'cat', cat: cats[0].cat.id, monto, titulo: `Máximo ${fmtCLP(monto)} en ${cats[0].cat.nombre}`,
+        detalle: `Sueles gastar unos ${fmtCLP(Math.round(cats[0].sem / 1000) * 1000)} a la semana: es un 20% menos.` });
+    }
+    const pas = resumenSemana(s, sumarDias(lunes, -7), new Date(sumarDias(lunes, -1) + 'T23:00:00'));
+    const n = pas.sinGasto >= 2 ? 3 : 2;
+    out.push({ tipo: 'sin-gasto', n, titulo: `${n} días sin gastar`, detalle: 'Días en que no gastas nada del día a día. Cocinar en casa y no pasar por el kiosco ayuda.' });
+    out.push({ tipo: 'limite', n: 5, titulo: 'Cumplir tu límite diario 5 de 7 días', detalle: 'El límite es el «Hoy puedes gastar» del Inicio.' });
+    if (pas.chicos >= 3) {
+      const m = Math.max(1, pas.chicos - 2);
+      out.push({ tipo: 'hormiga', n: m, titulo: `Máximo ${m} gasto${m > 1 ? 's' : ''} hormiga`, detalle: `La semana pasada tuviste ${pas.chicos} gastos de menos de $5.000.` });
+    }
+    return out;
+  }
+
+  /** Avance de un reto. `estado`: 'en-curso' | 'cumplido' | 'fallado'. */
+  function evaluarReto(s, reto, hoy = new Date()) {
+    const hoyS = hoyISO(hoy), fin = sumarDias(reto.semana, 6), terminado = hoyS > fin;
+    const sem = resumenSemana(s, reto.semana, hoy);
+    let valor, objetivo = reto.n, ok, texto, pctAvance;
+    if (reto.tipo === 'cat') {
+      valor = s.movs.filter(m => m.cat === reto.cat && m.fecha >= reto.semana && m.fecha <= fin).reduce((t, m) => t + m.monto, 0);
+      objetivo = reto.monto; ok = valor <= objetivo; pctAvance = objetivo ? valor / objetivo : 1;
+      texto = `${fmtCLP(valor)} de ${fmtCLP(objetivo)}`;
+      return { valor, objetivo, pct: Math.min(1, pctAvance), texto, terminado, estado: !ok ? 'fallado' : terminado ? 'cumplido' : 'en-curso', alerta: pctAvance >= 0.8 };
+    }
+    if (reto.tipo === 'hormiga') {
+      valor = sem.chicos; ok = valor <= objetivo;
+      return { valor, objetivo, pct: Math.min(1, objetivo ? valor / objetivo : 1), texto: `${valor} de máximo ${objetivo}`, terminado,
+        estado: !ok ? 'fallado' : terminado ? 'cumplido' : 'en-curso', alerta: valor >= objetivo };
+    }
+    // retos por días: solo cuentan los días ya terminados (hasta ayer), salvo que la semana haya terminado
+    const corte = terminado ? new Date(fin + 'T23:00:00') : new Date(sumarDias(hoyS, -1) + 'T23:00:00');
+    const hecho = hoyS > reto.semana ? resumenSemana(s, reto.semana, corte) : { sinGasto: 0, diasOk: 0 };
+    valor = reto.tipo === 'sin-gasto' ? hecho.sinGasto : hecho.diasOk;
+    const restantes = terminado ? 0 : diasDeSemana(reto.semana).filter(f => f >= hoyS).length;
+    const estado = valor >= objetivo ? 'cumplido' : (valor + restantes < objetivo || terminado) ? 'fallado' : 'en-curso';
+    return { valor, objetivo, pct: Math.min(1, valor / objetivo), texto: `${Math.min(valor, objetivo)} de ${objetivo} días`, terminado, estado, alerta: false };
+  }
+  const retoDeSemana = (s, lunes) => s.retos.find(r => r.semana === lunes) || null;
+  function rachaRetos(s, hoy = new Date()) {
+    const lunesHoy = lunesDe(hoyISO(hoy));
+    const pasados = s.retos.filter(r => r.semana < lunesHoy).sort((a, b) => b.semana.localeCompare(a.semana));
+    let n = 0;
+    for (const r of pasados) { if (evaluarReto(s, r, hoy).estado === 'cumplido') n++; else break; }
+    return { racha: n, cumplidos: pasados.filter(r => evaluarReto(s, r, hoy).estado === 'cumplido').length, total: pasados.length };
+  }
+
+  /** Qué chequeo mostrar al abrir la app (uno a la vez): cierre de mes, revisión semanal o día de pago. */
+  function chequeoPendiente(s, hoy = new Date()) {
+    const hoyS = hoyISO(hoy), mes = mesDe(hoyS), seg = s.seguimiento || {};
+    const ant = sumarMeses(mes, -1);
+    const hayDatos = (desde, hasta) => s.movs.some(m => m.fecha >= desde && m.fecha <= hasta) || s.aportes.some(a => a.fecha >= desde && a.fecha <= hasta);
+    if (ant >= s.config.inicio && (!seg.cierre || seg.cierre < ant) && hayDatos(ant + '-01', ant + '-31')) return { tipo: 'cierre', mes: ant };
+    const lunes = lunesDe(hoyS), lunesAnt = sumarDias(lunes, -7);
+    if ((!seg.revision || seg.revision < lunes) && (hayDatos(lunesAnt, sumarDias(lunes, -1)) || retoDeSemana(s, lunesAnt))) return { tipo: 'semana', lunes };
+    const dia = Number(hoyS.slice(8)), dp = s.config.diaPago || 0;
+    const ventana = dp === 0 || dp >= 25 ? dia <= 5 : dia >= dp && dia <= dp + 5;
+    const r = resumenMes(s, mes, hoy);
+    if (ventana && seg.avisoPago !== mes && r.meta > 0 && (r.apartado || 0) < r.meta) return { tipo: 'pago', mes, falta: r.meta - (r.apartado || 0) };
+    return null;
+  }
+
+  /** Diagnóstico para «Mi plan»: promedio de los meses cerrados (hasta 3) o el plan del mes actual. */
+  function diagnostico(s, hoy = new Date()) {
+    const mes = mesActual(hoy);
+    let meses = [];
+    for (let m = sumarMeses(mes, -1); m >= s.config.inicio && meses.length < 3; m = sumarMeses(m, -1))
+      if (s.movs.some(x => mesDe(x.fecha) === m)) meses.push(m);
+    const base = meses.length ? 'real' : 'plan';
+    if (!meses.length) meses = [mes];
+    const prom = f => Math.round(meses.reduce((t, m) => t + f(resumenMes(s, m, hoy)), 0) / meses.length);
+    const ingresos = prom(r => r.ingresos.total);
+    const necesidades = prom(r => r.totalCuentas);
+    const ahorro = base === 'real' ? prom(r => r.apartado || 0) : prom(r => r.meta);
+    const variable = base === 'real' ? prom(r => r.gastado) : Math.max(0, ingresos - necesidades - ahorro);
+    const pc = x => ingresos ? x / ingresos : 0;
+    const catProm = s.categorias.map(c => ({ cat: c, prom: Math.round(meses.reduce((t, m) =>
+      t + movsMes(s, m).filter(x => x.cat === c.id).reduce((a, x) => a + x.monto, 0), 0) / meses.length) }))
+      .filter(x => x.prom > 0).sort((a, b) => b.prom - a.prom);
+    const recortes = catProm.slice(0, 3).map(x => ({ cat: x.cat, prom: x.prom, ahorro: Math.round(x.prom * 0.2 / 1000) * 1000 }));
+    const total = s.metas.reduce((t, m) => t + saldoMeta(s, m), 0);
+    const r = resumenMes(s, mes, hoy);
+    const tasaPlan = pc(r.meta);
+    const u = s.config.ultimoRespaldo ? (hoy - new Date(s.config.ultimoRespaldo)) / 864e5 : Infinity;
+    const pasos = [
+      { ok: s.metas.some(m => !m.hasta), texto: 'Tener al menos una meta de ahorro', act: 'nueva-meta' },
+      { ok: tasaPlan >= 0.1, texto: 'Apartar al menos el 10% del sueldo cada mes', act: 'ir-ahorro' },
+      { ok: s.metas.some(m => /emergencia/i.test(m.nombre) && !m.hasta), texto: 'Armar un fondo de emergencia (3 meses de cuentas)', act: 'nueva-meta' },
+      { ok: (r.apartado || 0) >= r.meta && r.meta > 0, texto: 'Apartar el ahorro de este mes', act: 'aportar' },
+      { ok: r.totalTopes > 0 && r.totalTopes <= r.disponible, texto: 'Ponerle topes al día a día que te alcancen', act: 'ir-ajustes' },
+      { ok: !!retoDeSemana(s, lunesDe(hoyISO(hoy))), texto: 'Tener un reto esta semana', act: 'revision' },
+      { ok: tasaPlan >= 0.2, texto: 'Llegar al 20% de ahorro', act: 'ir-ahorro' },
+      { ok: u < 14, texto: 'Respaldo de tus datos al día', act: 'ir-ajustes' }
+    ];
+    return { base, meses, ingresos, necesidades, variable, ahorro, pNec: pc(necesidades), pVar: pc(variable), pAho: pc(ahorro),
+      recortes, total, aporteMes: r.meta, proyeccion12: total + r.meta * 12, pasos };
+  }
+
   // ------------------------------------------------------------ deudas
   function estadoDeuda(d, mes) {
     const r = { cuotasRestantes: null, saldo: null, terminada: false, pagadas: null, total: null };
@@ -359,6 +535,7 @@
     VERSION_DATOS, CATEGORIAS_BASE, TIPOS_FIJO, MEDIOS,
     hoyISO, mesDe, mesActual, sumarMeses, mesesEntre, diasDelMes, nombreMes, nuevoId,
     estadoVacio, normalizar, cuentasMes, cuotasLiberadas, saldoMeta, detalleMetas, metaMes, aportesMes,
-    ingresosMes, movsMes, resumenMes, analisisMes, consejos, resumenAhorro, estadoDeuda, sugerirTopes, csvMovs, fmtCLP, parseMonto
+    ingresosMes, movsMes, resumenMes, analisisMes, consejos, sumarDias, lunesDe, cumplimientoDias, racha, resumenSemana,
+    proponerRetos, evaluarReto, retoDeSemana, rachaRetos, chequeoPendiente, diagnostico, resumenAhorro, estadoDeuda, sugerirTopes, csvMovs, fmtCLP, parseMonto
   };
 })(typeof window !== 'undefined' ? window : globalThis);

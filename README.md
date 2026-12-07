@@ -17,6 +17,9 @@ iniciales van aparte, en un archivo `.json` en OneDrive, y se cargan una vez des
 | Gastos | **Lista** del mes por día con filtro por categoría · **Análisis**: comparación con el mes anterior, promedio diario, por categoría contra el tope, por medio de pago, gastos más grandes y los últimos 6 meses |
 | Cuentas | **Este mes** (marcar pagadas con el monto real) · **Fijas** (agregar, dar de baja desde un mes, eliminar del todo) · **Deudas** en cuotas · **Adicionales**: gastos puntuales de un mes, con opción de repetir cada año |
 | Ahorro | Varias metas, cada una con aporte mensual, objetivo y fecha opcionales: avance, cuándo llegas a este ritmo y cuánto necesitas al mes para llegar a tiempo. Aportes y retiros |
+| Seguimiento (al abrir) | Uno por vez, y cada uno sale una sola vez: **cierre de mes** (resumen y sobrante al ahorro) → **revisión semanal** (cómo te fue la semana y un reto para la nueva) → **día de pago** (aparta el ahorro primero). Sin notificaciones: una PWA sin servidor no puede mandarlas |
+| Tu semana | Racha 🔥 de días cumpliendo el límite diario y el reto de la semana con su avance |
+| Mi plan | Proyección a 12 meses, reparto 50/30/20, dónde recortar (−20% en las categorías más altas) y pasos con botón para hacerlos |
 | Ajustes (⚙) | Sueldo, quincena, categorías y topes, respaldo, CSV para Excel |
 
 **Disponible para el día a día = ingresos − cuentas fijas − cuotas − gastos adicionales − aportes a metas.**

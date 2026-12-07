@@ -347,3 +347,20 @@ body.sin-barras { padding-top: calc(env(safe-area-inset-top) + 8px); padding-bot
 .consejo .btn-chico { margin: 2px 0 4px; }
 .chips.pct .chip { font-size: 12px; }
 .hero.ojo { background: #5b4313; }
+
+/* ---------- v2.2: seguimiento y plan ---------- */
+.racha { display: flex; align-items: center; gap: 12px; padding: 6px 0 12px; }
+.racha > div { display: flex; flex-direction: column; }
+.fuego { width: 44px; height: 44px; border-radius: 14px; background: var(--aviso-bg); display: grid; place-items: center; font-size: 24px; flex: none; }
+.fuego.apagado { filter: grayscale(1); opacity: .5; }
+.reto { display: block; width: 100%; background: var(--fondo); border-radius: 12px; padding: 10px 12px; margin-bottom: 6px; }
+.reto small { display: block; margin-top: 4px; }
+.opcion-reto { display: block; width: 100%; text-align: left; border: 1.5px solid var(--linea); background: var(--card); border-radius: 14px; padding: 12px 14px; margin-bottom: 8px; }
+.opcion-reto b { display: block; }
+.opcion-reto.sel { border-color: var(--acento); background: var(--acento-bg); }
+.opcion-reto.sel b::before { content: "✓ "; color: var(--acento); }
+.regla { padding: 8px 0; }
+.regla > small { display: block; margin-top: 3px; }
+.consejo-plan { background: var(--fondo); border-radius: 12px; padding: 10px 12px; font-size: 14px; margin: 8px 0; line-height: 1.45; }
+.plan-hero .hero-sub { font-size: 15px; }
+.paso b { font-weight: 500; white-space: normal !important; }
