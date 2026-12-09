@@ -56,7 +56,7 @@
       categorias: CATEGORIAS_BASE.map(([nombre, emoji]) => ({ id: nuevoId(), nombre, emoji, tope: 0 })),
       fijos: [], deudas: [], adicionales: [], pagos: {}, movs: [], ingresos: {}, metas: [], aportes: [],
       retos: [], seguimiento: { revision: null, cierre: null, avisoPago: null },
-      sueldos: {}, favoritos: []
+      sueldos: {}, favoritos: [], importados: []
     };
   }
 
@@ -84,6 +84,7 @@
     s.config = Object.assign({}, base.config, e.config);
     for (const k of ['fijos', 'deudas', 'movs', 'adicionales', 'metas', 'aportes', 'retos', 'favoritos']) s[k] = Array.isArray(e[k]) ? e[k] : [];
     s.sueldos = e.sueldos && typeof e.sueldos === 'object' ? e.sueldos : {};
+    s.importados = Array.isArray(e.importados) ? e.importados.slice(-3000) : [];
     s.seguimiento = Object.assign({}, base.seguimiento, e.seguimiento || {});
     for (const k of ['pagos', 'ingresos']) s[k] = e[k] && typeof e[k] === 'object' ? e[k] : {};
     s.favoritos.forEach(f => { f.id = f.id || nuevoId(); f.monto = Math.round(Number(f.monto) || 0); });
@@ -522,15 +523,15 @@
 
   // ------------------------------------------------------------ anotar rápido
   const PALABRAS_CAT = {
-    'Transporte': 'uber didi cabify taxi bip metro micro bencina combustible estacionamiento peaje colectivo bus pasaje',
-    'Comida fuera / delivery': 'almuerzo comida cena desayuno once rappi pedidosya delivery sushi pizza completo cafe starbucks mcdonald burger hamburguesa restaurant restorant colacion empanada',
-    'Mercado extra': 'super supermercado lider jumbo unimarc tottus isabel feria verdura verduras pan almacen minimarket',
-    'Salud y farmacia': 'farmacia remedio remedios cruz verde salcobrand ahumada doctor medico dentista examen consulta',
+    'Transporte': 'uber didi cabify taxi bip metro micro bencina combustible estacionamiento peaje colectivo bus pasaje copec shell aramco petrobras enex autopista tag movilidad',
+    'Comida fuera / delivery': 'almuerzo comida cena desayuno once rappi pedidosya delivery sushi pizza completo cafe starbucks mcdonald mcdonalds burger hamburguesa restaurant restorant colacion empanada kfc dominos doggis juan maestro dunkin tarragona telepizza papa johns wendys subway sushi bar cafeteria',
+    'Mercado extra': 'super supermercado lider jumbo unimarc tottus isabel feria verdura verduras pan almacen minimarket acuenta oxxo ok market express mayorista',
+    'Salud y farmacia': 'farmacia remedio remedios cruz verde salcobrand ahumada doctor medico dentista examen consulta simi clinica',
     'Cuidado personal': 'peluqueria corte barberia perfume crema shampoo manicure',
-    'Salidas y entretencion': 'cine carrete bar cerveza copete copas entrada concierto disco juego fiesta pub',
-    'Ropa y calzado': 'ropa polera zapatillas zapatos pantalon chaqueta poleron calcetines',
-    'Hogar': 'hogar casa sodimac easy limpieza detergente mueble ferreteria',
-    'Suscripciones y apps': 'netflix spotify disney hbo youtube icloud prime suscripcion app',
+    'Salidas y entretencion': 'cine carrete bar cerveza copete copas entrada concierto disco juego fiesta pub cinemark cineplanet hoyts puntoticket ticketmaster botilleria',
+    'Ropa y calzado': 'ropa polera zapatillas zapatos pantalon chaqueta poleron calcetines zara bershka adidas nike',
+    'Hogar': 'hogar casa sodimac easy limpieza detergente mueble ferreteria homecenter construmart',
+    'Suscripciones y apps': 'netflix spotify disney hbo youtube icloud prime suscripcion app apple',
     'Regalos': 'regalo regalos cumpleanos',
     'Imprevistos': 'imprevisto multa reparacion arreglo'
   };
@@ -575,6 +576,56 @@
       if (!cat) { const c = s.categorias.find(x => t.includes(normal(x.nombre).split(/[ /]/)[0])); if (c) cat = c.id; }
     }
     return { monto, desc, cat, medio };
+  }
+
+  // ------------------------------------------------------------ compras de Apple Pay (archivo del atajo)
+  const MESES_TXT = { ene: 1, feb: 2, mar: 3, abr: 4, may: 5, jun: 6, jul: 7, ago: 8, sep: 9, set: 9, oct: 10, nov: 11, dic: 12 };
+  /** «5990», «5.990», «$5.990,00», «CLP 5990.00», «1,234.50» -> pesos enteros (sin decimales). */
+  function montoTexto(x) {
+    let v = String(x || '').replace(/[^\d.,]/g, '');
+    v = v.replace(/[.,]\d{1,2}$/, '');            // decimales
+    v = v.replace(/[.,]/g, '');
+    return v ? Number(v) : NaN;
+  }
+  /** «2026-12-09 10:14», «09-12-2026», «9/12/2026», «9 dic 2026, 10:14» -> «2026-12-09». */
+  function fechaTexto(x) {
+    const t = normal(x);
+    let m = t.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (m) return `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
+    m = t.match(/(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})/);
+    if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${pad(m[2])}-${pad(m[1])}`;
+    m = t.match(/(\d{1,2})\s*(?:de\s*)?([a-z]{3})[a-z]*\.?\s*(?:de\s*)?(\d{4})/);
+    if (m && MESES_TXT[m[2]]) return `${m[3]}-${pad(MESES_TXT[m[2]])}-${pad(m[1])}`;
+    return null;
+  }
+  const bonito = x => String(x || '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/(^|[\s\-/.*])([a-zà-ÿ])/g, (a, b, c) => b + c.toUpperCase());
+  /** Lee el archivo que llena el atajo: una compra por línea, «fecha;monto;comercio;tarjeta». */
+  function leerComprasApplePay(texto) {
+    return String(texto || '').replace(/^﻿/, '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => {
+      const p = l.split(';').map(x => x.trim());
+      if (p.length < 3) return null;
+      const fecha = fechaTexto(p[0]), monto = montoTexto(p[1]);
+      const tarjeta = p.length >= 4 ? p[p.length - 1] : '';
+      const comercio = p.slice(2, p.length >= 4 ? p.length - 1 : p.length).join(';');
+      if (!fecha || !(monto > 0) || !comercio) return null;
+      return { fecha, monto, comercio, tarjeta, clave: `${fecha}|${monto}|${normal(comercio)}|${(p[0].match(/\d{1,2}:\d{2}/) || [''])[0]}` };
+    }).filter(Boolean);
+  }
+  /** Compras nuevas (no importadas antes) con la categoría y el medio adivinados. */
+  function candidatosApplePay(s, compras) {
+    const ya = new Set(s.importados || []), vistas = new Set();
+    const nuevas = [], repetidas = [];
+    compras.forEach(c => {
+      if (ya.has(c.clave) || vistas.has(c.clave)) return repetidas.push(c);
+      vistas.add(c.clave);
+      const desc = bonito(c.comercio);
+      const prev = s.movs.slice().sort((a, b) => b.fecha.localeCompare(a.fecha)).find(m => m.desc && normal(m.desc) === normal(desc));
+      let cat = prev ? prev.cat : null;
+      if (!cat) cat = interpretarFrase(s, c.comercio).cat;
+      const medio = /cr[eé]dit|cmr|visa\s*cr|master\s*cr/i.test(c.tarjeta) ? 'Crédito' : 'Apple Pay (débito)';
+      nuevas.push(Object.assign({}, c, { desc: prev ? prev.desc : desc, cat: cat || '', medio, aprendida: !!prev }));
+    });
+    return { nuevas: nuevas.sort((a, b) => b.fecha.localeCompare(a.fecha)), repetidas: repetidas.length };
   }
 
   /** Gastos que se repiten (misma descripción, categoría y monto) en los últimos 90 días y que no son favoritos. */
@@ -645,6 +696,6 @@
     estadoVacio, normalizar, cuentasMes, cuotasLiberadas, saldoMeta, detalleMetas, metaMes, aportesMes,
     ingresosMes, movsMes, resumenMes, analisisMes, consejos, sumarDias, lunesDe, cumplimientoDias, racha, resumenSemana,
     proponerRetos, evaluarReto, retoDeSemana, rachaRetos, chequeoPendiente, diagnostico,
-    historialSueldos, buscarMovs, interpretarFrase, sugerirRapidos, normal, resumenAhorro, estadoDeuda, sugerirTopes, csvMovs, fmtCLP, parseMonto
+    historialSueldos, buscarMovs, interpretarFrase, sugerirRapidos, normal, leerComprasApplePay, candidatosApplePay, montoTexto, fechaTexto, resumenAhorro, estadoDeuda, sugerirTopes, csvMovs, fmtCLP, parseMonto
   };
 })(typeof window !== 'undefined' ? window : globalThis);

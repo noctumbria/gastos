@@ -24,6 +24,7 @@ iniciales van aparte, en un archivo `.json` en OneDrive, y se cargan una vez des
 | Buscar | Gastos → 🔍 Buscar: texto (descripción, nota y categoría), rango de fechas, categoría, medio de pago y montos; total, promedio y por mes |
 | Mis sueldos | Registro del sueldo de cada mes (pago, adelanto, fechas, bruto y descuentos opcionales) e historial; el registro reemplaza al sueldo base en ese mes |
 | Privacidad | 👁️ ocultar montos; PIN con Face ID opcional (WebAuthn). El candado es de la interfaz: los datos siguen sin cifrar en el teléfono. El PIN vive en `gastos-app.v1.bloqueo`, fuera del estado, así que no viaja en los respaldos |
+| Apple Pay automático | Una automatización de Atajos de iOS (disparador «Transacción») agrega cada compra a `iCloud Drive/Atajos/Gastos/applepay.txt` como `fecha;monto;comercio;tarjeta`. «📥 Importar compras de Apple Pay» lo lee, adivina la categoría por el comercio (aprende de lo anotado), deja revisar y guarda las claves en `importados` para no repetir. La guía para crear el atajo está en Ajustes |
 | Ajustes (⚙) | Sueldo, quincena, categorías y topes, respaldo, CSV para Excel |
 
 **Disponible para el día a día = ingresos − cuentas fijas − cuotas − gastos adicionales − aportes a metas.**

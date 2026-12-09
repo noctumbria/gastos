@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Calc;
   const CLAVE = 'gastos-app.v1';          // la clave no cambia entre versiones de datos: normalizar() migra
-  const VERSION_APP = '2.3.4';
+  const VERSION_APP = '2.4.0';
 
   let S = null;                 // estado (ver Calc.estadoVacio)
   let vista = 'inicio';
@@ -521,7 +521,8 @@
     </div>
     ${nota ? `<p class="nota">${nota}</p>` : ''}
 
-    ${r.estado === 'actual' && chipsRapidos('inicio') ? `<section class="card rapidos-card"><div class="card-cab"><h3>Anotar rápido</h3><span>un toque</span></div>${chipsRapidos('inicio')}</section>` : ''}
+    ${r.estado === 'actual' && (chipsRapidos('inicio') || S.config.applePay) ? `<section class="card rapidos-card"><div class="card-cab"><h3>Anotar rápido</h3><span>un toque</span></div>${chipsRapidos('inicio')}
+      ${S.config.applePay ? '<button class="link" data-act="importar-ap">📥 Importar compras de Apple Pay</button>' : ''}</section>` : ''}
 
     ${r.estado === 'actual' ? tarjetaSemana() : ''}
 
@@ -610,6 +611,45 @@
     try { navigator.vibrate && navigator.vibrate(12); } catch (e) { /* sin vibración */ }
   }
 
+  // ---------- compras de Apple Pay (archivo que llena el atajo de iOS)
+  let importPend = null;
+  function elegirArchivoApplePay() {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.txt,.csv,text/plain'; inp.style.display = 'none';
+    document.body.appendChild(inp);
+    inp.addEventListener('change', () => {
+      const f = inp.files[0]; inp.remove();
+      if (!f) return;
+      const fr = new FileReader();
+      fr.onload = () => {
+        const compras = C.leerComprasApplePay(fr.result);
+        if (!compras.length) return toast('El archivo no tiene compras con el formato del atajo. Revisa la guía en Ajustes.');
+        const c = C.candidatosApplePay(S, compras);
+        if (!c.nuevas.length) return toast(`No hay compras nuevas (${c.repetidas} ya estaban importadas) ✓`);
+        importPend = c; hojaImportar();
+      };
+      fr.readAsText(f);
+    });
+    inp.click();
+  }
+  function hojaImportar() {
+    const c = importPend, total = c.nuevas.reduce((t, x) => t + x.monto, 0);
+    const opts = sel => `<option value="">— Elige categoría —</option>` + S.categorias.map(k => `<option value="${k.id}" ${k.id === sel ? 'selected' : ''}>${esc(k.emoji)} ${esc(k.nombre)}</option>`).join('');
+    abrirHoja(`${plural(c.nuevas.length, 'compra nueva', 'compras nuevas')} de Apple Pay`, `<form id="f-importar">
+      <p class="nota izq">${P(total)} en total${c.repetidas ? ` · ${c.repetidas} ya estaban importadas y no se repiten` : ''}. Revisa la categoría de cada una: la app la adivina por el comercio y aprende de lo que corriges.</p>
+      ${c.nuevas.map((x, i) => `<div class="imp-fila ${x.cat ? '' : 'falta'}" data-i="${i}">
+        <label class="imp-check"><input type="checkbox" name="ok${i}" checked></label>
+        <div class="imp-datos">
+          <input name="desc${i}" value="${esc(x.desc)}" autocomplete="off">
+          <small>${fechaCorta(x.fecha)} · ${esc(x.tarjeta || x.medio)}${x.aprendida ? ' · ✓ como la última vez' : ''}</small>
+          <select name="cat${i}">${opts(x.cat)}</select>
+        </div>
+        <b class="imp-monto">${P(x.monto)}</b></div>`).join('')}
+      <p class="nota izq">Las que desmarques no se anotan y no se te vuelven a ofrecer (por ejemplo, una transferencia o algo que ya anotaste a mano).</p>
+      <button class="primario">Guardar compras</button>
+    </form>`);
+  }
+
   function filaMov(m) {
     const c = catDe(m.cat);
     return `<button class="fila-mov" data-act="editar-mov" data-id="${m.id}">
@@ -640,7 +680,9 @@
       const g = grupos[grupos.length - 1];
       if (g && g.f === m.fecha) g.l.push(m); else grupos.push({ f: m.fecha, l: [m] });
     });
-    return `${seg}<div class="resumen-lin"><span>${plural(movs.length, 'gasto')}${filtroCat ? ' en ' + esc(catDe(filtroCat).nombre) : ''}</span><b>${P(total)}</b></div>
+    const btnAp = S.config.applePay ? '<button class="secundario btn-ap" data-act="importar-ap">📥 Importar compras de Apple Pay</button>'
+      : '<button class="link btn-ap" data-act="guia-ap">🍏 Registrar mis compras con Apple Pay automáticamente ›</button>';
+    return `${seg}${btnAp}<div class="resumen-lin"><span>${plural(movs.length, 'gasto')}${filtroCat ? ' en ' + esc(catDe(filtroCat).nombre) : ''}</span><b>${P(total)}</b></div>
     ${usadas.length > 1 ? `<div class="chips scroll">
       <button class="chip ${filtroCat ? '' : 'sel'}" data-act="filtro" data-id="">Todos</button>
       ${usadas.map(c => `<button class="chip ${filtroCat === c.id ? 'sel' : ''}" data-act="filtro" data-id="${c.id}">${esc(c.emoji)} ${esc(c.nombre)}</button>`).join('')}
@@ -958,6 +1000,31 @@
     </section>`;
   }
 
+  function tarjetaApplePay() {
+    const ap = S.config.applePay;
+    return `<section class="card" id="sec-applepay">
+      <div class="card-cab"><h3>🍏 Apple Pay automático</h3>${ap ? `<span>${ap.total} importados</span>` : ''}</div>
+      <p class="nota izq">Cada vez que pagas con Apple Pay, un atajo del iPhone anota la compra en un archivo. Desde aquí la importas con dos toques y la app le pone la categoría.
+        ${ap ? `<br><b>Última importación: ${new Date(ap.ultima).toLocaleDateString('es-CL')}</b>` : ''}</p>
+      <button class="primario" data-act="importar-ap">📥 Importar compras de Apple Pay</button>
+      <details class="detalle guia" ${ap ? '' : 'open'}><summary>Cómo crear el atajo (una sola vez, 3 minutos)</summary>
+        <ol>
+          <li>Abre la app <b>Atajos</b> → pestaña <b>Automatización</b> → <b>+</b> (Nueva automatización).</li>
+          <li>Elige <b>Transacción</b>. Marca tus tarjetas (<b>Tenpo</b> y <b>Banco Falabella</b>) y deja todas las categorías y comercios.</li>
+          <li>Elige <b>Ejecutar inmediatamente</b> (puedes apagar «Notificar al ejecutar») → <b>Siguiente</b> → <b>Nuevo atajo en blanco</b>.</li>
+          <li><b>Agregar acción</b> → busca <b>«Agregar al archivo de texto»</b>.</li>
+          <li>En el texto arma esta línea con las variables, separadas por punto y coma:<br>
+            <code>Fecha actual ; Importe ; Comercio ; Tarjeta o pase</code><br>
+            • <b>Fecha actual</b>: tócala → Formato de fecha <b>Personalizado</b> → <code>yyyy-MM-dd HH:mm</code>.<br>
+            • <b>Importe</b>, <b>Comercio</b> y <b>Tarjeta o pase</b>: toca <b>Entrada del atajo</b> y elige esa propiedad (el nombre puede variar un poco según tu iOS).</li>
+          <li>En la ruta del archivo escribe <code>Gastos/applepay.txt</code> y activa <b>Crear nueva línea</b>. Listo.</li>
+        </ol>
+        <p class="nota izq">Para importar: toca el botón de arriba → <b>Explorar</b> → <b>iCloud Drive</b> → <b>Atajos</b> → <b>Gastos</b> → <b>applepay.txt</b>. La próxima vez el iPhone recuerda la carpeta. No hace falta borrar el archivo: lo que ya importaste no se repite.</p>
+        <p class="nota izq">Requiere iOS 17 o más nuevo. Las compras con la tarjeta física (sin Apple Pay) no pasan por el atajo: esas anótalas con +.</p>
+      </details>
+    </section>`;
+  }
+
   function tarjetaPrivacidad() {
     const bl = leerBloqueo();
     const fid = window.PublicKeyCredential ? '' : 'disabled';
@@ -1028,6 +1095,7 @@
         || '<p class="vacio">Aún no tienes. Al anotar un gasto, marca «⭐ Guardarlo como gasto rápido».</p>'}
       <p class="nota izq">Aparecen en el Inicio y al tocar + : un toque y quedan anotados con la fecha de hoy.</p>
     </section>
+    ${tarjetaApplePay()}
     ${tarjetaPrivacidad()}
     <section class="card">
       <div class="card-cab"><h3>Respaldo</h3></div>
@@ -1335,6 +1403,26 @@
             <button class="secundario" data-act="cerrar">Ahora no, solo PIN</button>`);
           else { cerrarHoja(); toast('PIN guardado 🔒'); }
         });
+        break;
+      }
+      case 'f-importar': {
+        const c = importPend; if (!c) return cerrarHoja();
+        const elegidas = [];
+        for (let i = 0; i < c.nuevas.length; i++) {
+          if (!form.elements['ok' + i].checked) continue;
+          const cat = form.elements['cat' + i].value;
+          if (!cat) { form.querySelector(`[data-i="${i}"]`).scrollIntoView({ block: 'center' }); return toast('A «' + (form.elements['desc' + i].value || 'una compra') + '» le falta la categoría'); }
+          elegidas.push(Object.assign({}, c.nuevas[i], { cat, desc: form.elements['desc' + i].value.trim() || c.nuevas[i].desc }));
+        }
+        cerrarHoja();
+        cambiar(() => {
+          elegidas.forEach(x => S.movs.push({ id: C.nuevoId(), creado: Date.now(), fecha: x.fecha, cat: x.cat, desc: x.desc, monto: x.monto,
+            medio: x.medio, nota: x.tarjeta ? 'Apple Pay · ' + x.tarjeta : 'Apple Pay' }));
+          S.importados = (S.importados || []).concat(c.nuevas.map(x => x.clave)).slice(-3000);
+          S.config.applePay = { ultima: new Date().toISOString(), total: ((S.config.applePay || {}).total || 0) + elegidas.length };
+          mesSel = C.mesActual();
+        }, { conDeshacer: true, msg: `${plural(elegidas.length, 'gasto importado', 'gastos importados')} de Apple Pay ✓` });
+        importPend = null;
         break;
       }
       case 'f-gasto': {
@@ -1655,6 +1743,8 @@
     }),
     'guardar-ajustes': () => { render(); toast('Guardado ✓'); },
     'buscar-actualizacion': () => buscarActualizacion(),
+    'importar-ap': () => elegirArchivoApplePay(),
+    'guia-ap': () => { irA('ajustes'); setTimeout(() => { const s = $('#sec-applepay'); if (s) s.scrollIntoView({ behavior: 'smooth' }); }, 60); },
     ocultar: () => { oculto = !oculto; localStorage.setItem('gastos-app.v1.oculto', oculto ? '1' : '0'); render(); toast(oculto ? 'Montos ocultos 🙈' : 'Montos visibles 👁️'); },
     pin: b => teclaPin(b.dataset.d),
     'pin-borrar': () => { pinTecleado = pinTecleado.slice(0, -1); pintarPuntos(); },

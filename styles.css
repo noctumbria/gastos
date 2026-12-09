@@ -418,3 +418,18 @@ body.con-candado { overflow: hidden; }
 .cand-teclado button:active { background: var(--linea); }
 .cand-teclado .cand-face { font-size: 24px; }
 .cand-teclado button[data-act="pin-borrar"] { background: none; box-shadow: none; font-size: 24px; color: var(--suave); }
+
+/* ---------- v2.4: importar compras de Apple Pay ---------- */
+.btn-ap { margin: 0 0 12px; }
+.link.btn-ap { padding: 0 2px 10px; font-size: 14px; }
+.imp-fila { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--linea); }
+.imp-fila.falta select { border-color: var(--aviso); background: var(--aviso-bg); }
+.imp-check input { width: 22px; height: 22px; margin-top: 10px; accent-color: var(--acento); }
+.imp-datos { flex: 1; min-width: 0; }
+.imp-datos input, .imp-datos select { width: 100%; border: 1px solid var(--linea); background: var(--fondo); border-radius: 10px; padding: 8px 10px; min-height: 40px; -webkit-appearance: none; appearance: none; }
+.imp-datos input { font-weight: 600; }
+.imp-datos small { display: block; margin: 4px 2px 6px; }
+.imp-monto { white-space: nowrap; padding-top: 10px; }
+.guia ol { padding-left: 20px; margin: 4px 0 8px; font-size: 14px; line-height: 1.5; }
+.guia li { margin-bottom: 8px; }
+.guia code { background: var(--fondo); border: 1px solid var(--linea); border-radius: 6px; padding: 1px 6px; font-size: 13px; }
