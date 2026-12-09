@@ -1,5 +1,5 @@
 /* Deja la app disponible sin internet. Subir VERSION al publicar cambios. */
-const VERSION = 'gastos-2.3.0';
+const VERSION = 'gastos-2.3.1';
 const ARCHIVOS = ['./', 'index.html', 'styles.css', 'calc.js', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

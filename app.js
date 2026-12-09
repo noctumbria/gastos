@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Calc;
   const CLAVE = 'gastos-app.v1';          // la clave no cambia entre versiones de datos: normalizar() migra
-  const VERSION_APP = '2.3.0';
+  const VERSION_APP = '2.3.1';
 
   let S = null;                 // estado (ver Calc.estadoVacio)
   let vista = 'inicio';
@@ -985,6 +985,8 @@
       <label class="campo"><span>Día de la quincena</span><input data-cfg="diaQuincena" data-tipo="n" inputmode="numeric" value="${c.diaQuincena}"></label>
       <label class="campo"><span>Día en que te pagan el sueldo</span><input data-cfg="diaPago" data-tipo="dia" inputmode="numeric" value="${c.diaPago || ''}" placeholder="Fin de mes">
         <small>Ese día la app te recuerda apartar tu ahorro antes de gastar. Vacío = fin de mes.</small></label>
+      <button class="primario" data-act="guardar-ajustes">✓ Guardar</button>
+      <p class="nota">Los cambios se guardan solos mientras escribes; este botón es para confirmar.</p>
     </section>
 
     <section class="card">
@@ -1637,6 +1639,7 @@
       const i = S.favoritos.findIndex(f => f.id === b.dataset.id);
       if (i > 0) S.favoritos.splice(i - 1, 0, S.favoritos.splice(i, 1)[0]);
     }),
+    'guardar-ajustes': () => { render(); toast('Guardado ✓'); },
     ocultar: () => { oculto = !oculto; localStorage.setItem('gastos-app.v1.oculto', oculto ? '1' : '0'); render(); toast(oculto ? 'Montos ocultos 🙈' : 'Montos visibles 👁️'); },
     pin: b => teclaPin(b.dataset.d),
     'pin-borrar': () => { pinTecleado = pinTecleado.slice(0, -1); pintarPuntos(); },
@@ -1701,9 +1704,33 @@
   };
 
   // ================================================================ eventos
+  /** Guarda un campo de configuración o un tope. Devuelve true si es un campo de esos. */
+  function guardarCampo(t) {
+    if (!S) return false;
+    if (t.dataset.tope) {
+      const k = catDe(t.dataset.tope);
+      if (k) { k.tope = Math.max(0, C.parseMonto(t.value) || 0); guardar(); }
+      const l = $('#asis-libre'); if (l) l.innerHTML = textoLibre(Number(l.dataset.libre));
+      return true;
+    }
+    if (!t.dataset.cfg) return false;
+    const k = t.dataset.cfg;
+    let val;
+    if (t.type === 'checkbox') val = t.checked;
+    else if (t.dataset.tipo === 'txt') val = t.value.trim().slice(0, 40);
+    else if (t.dataset.tipo === 'dia') { const n = parseInt(t.value, 10); val = n >= 1 && n <= 31 ? n : 0; }
+    else if (t.dataset.tipo === 'mes') val = t.value || S.config.inicio;
+    else if (t.dataset.tipo === 'n') val = Math.max(1, parseInt(t.value, 10) || S.config[k]);
+    else val = Math.max(0, C.parseMonto(t.value) || 0);
+    S.config[k] = val;
+    guardar();
+    return true;
+  }
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-act]');
     if (!b) return;
+    const a = document.activeElement;
+    if (a && a !== b && a.dataset && (a.dataset.cfg || a.dataset.tope)) { guardarCampo(a); a.blur(); }
     const fn = acciones[b.dataset.act];
     if (fn) { e.preventDefault(); fn(b); }
   });
@@ -1722,25 +1749,14 @@
       if (a === 'minutos' && bl) { bl.minutos = Number(t.value); localStorage.setItem(CLAVE_BLOQ, JSON.stringify(bl)); toast('Guardado'); }
       return;
     }
-    if (t.dataset.tope) {
-      const k = catDe(t.dataset.tope);
-      if (k) { k.tope = Math.max(0, C.parseMonto(t.value) || 0); guardar(); }
-      const l = $('#asis-libre'); if (l) l.innerHTML = textoLibre(Number(l.dataset.libre));
-      return;
-    }
-    if (t.dataset.cfg) {
-      const k = t.dataset.cfg;
-      let val;
-      if (t.type === 'checkbox') val = t.checked;
-      else if (t.dataset.tipo === 'txt') val = t.value.trim().slice(0, 40);
-      else if (t.dataset.tipo === 'dia') { const n = parseInt(t.value, 10); val = n >= 1 && n <= 31 ? n : 0; }
-      else if (t.dataset.tipo === 'mes') val = t.value || S.config.inicio;
-      else if (t.dataset.tipo === 'n') val = Math.max(1, parseInt(t.value, 10) || S.config[k]);
-      else val = Math.max(0, C.parseMonto(t.value) || 0);
-      S.config[k] = val;
-      guardar();
-      if (vista !== 'asistente') { toast('Guardado'); refrescarLuego(); }
-    }
+    if ((t.dataset.tope || t.dataset.cfg) && guardarCampo(t) && t.dataset.cfg && vista !== 'asistente') { toast('Guardado ✓'); refrescarLuego(); }
+  });
+  // Los campos de Ajustes y del asistente se guardan mientras se escriben. Antes se guardaban solo al
+  // perder el foco, y en el iPhone tocar un botón no le quita el foco al campo: la pantalla se redibujaba
+  // y el valor se perdía (así el sueldo quedaba en $0).
+  document.addEventListener('input', e => {
+    const t = e.target;
+    if ((t.dataset.cfg && t.type !== 'checkbox') || t.dataset.tope) guardarCampo(t);
   });
   // frase dictada o escrita: completa monto, categoría, descripción y medio
   function aplicarFrase(f, texto) {
