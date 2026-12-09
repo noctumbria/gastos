@@ -14,7 +14,7 @@
   ];
   const TIPOS_FIJO = ['Vivienda', 'Servicios básicos', 'Telecomunicaciones', 'Alimentación',
     'Transporte', 'Seguros', 'Suscripciones', 'Salud', 'Educación', 'Otros fijos'];
-  const MEDIOS = ['Débito', 'Crédito', 'Efectivo', 'Transferencia'];
+  const MEDIOS = ['Débito', 'Apple Pay (débito)', 'Crédito', 'Efectivo', 'Transferencia'];
 
   // ------------------------------------------------------------ fechas
   const pad = n => String(n).padStart(2, '0');
@@ -551,7 +551,11 @@
       monto = m[1] === 'media' ? 500 : 1000; t = t.replace(m[0], ' ');
     }
     let medio = null;
-    const md = t.match(/\b(debito|credito|efectivo|transferencia)\b/);
+    if (/\b(apple ?pay|con el (celular|telefono|reloj))\b/.test(t)) {
+      medio = 'Apple Pay (débito)';
+      t = t.replace(/(con|por|en)?\s*(el )?(apple ?pay|celular|telefono|reloj)(\s*(de |con )?(tarjeta de )?debito)?/, ' ');
+    }
+    const md = medio ? null : t.match(/\b(debito|credito|efectivo|transferencia)\b/);
     if (md) { medio = MEDIOS.find(x => normal(x) === md[1]); t = t.replace(new RegExp('(con|en|por)?\\s*(tarjeta( de)?)?\\s*' + md[1]), ' '); }
     t = t.replace(/\b(gaste|pague|compre|fueron|fue|son|pesos|peso|en|de|el|la|los|las|un|una|por|con|para|hoy|ayer)\b/g, ' ').replace(/\s+/g, ' ').trim();
     let cat = null, desc = t ? t[0].toUpperCase() + t.slice(1) : '';

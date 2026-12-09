@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Calc;
   const CLAVE = 'gastos-app.v1';          // la clave no cambia entre versiones de datos: normalizar() migra
-  const VERSION_APP = '2.3.2';
+  const VERSION_APP = '2.3.3';
 
   let S = null;                 // estado (ver Calc.estadoVacio)
   let vista = 'inicio';
