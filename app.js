@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Calc;
   const CLAVE = 'gastos-app.v1';          // la clave no cambia entre versiones de datos: normalizar() migra
-  const VERSION_APP = '2.3.1';
+  const VERSION_APP = '2.3.2';
 
   let S = null;                 // estado (ver Calc.estadoVacio)
   let vista = 'inicio';
@@ -289,6 +289,10 @@
          <span class="titulo-mes">${({ plan: 'Mi plan', sueldos: 'Mis sueldos' })[vista] || 'Ajustes'}</span><span class="flecha"></span><span class="engranaje"></span>`;
     main.innerHTML = ({ inicio: vInicio, movs: vMovs, cuentas: vCuentas, ahorro: vAhorro, ajustes: vAjustes, plan: vPlan, sueldos: vSueldos })[vista]();
     document.querySelectorAll('#tabs [data-v]').forEach(b => b.classList.toggle('activa', b.dataset.v === vista));
+    if (vista === 'ajustes') faceIdDisponible().then(okFid => {
+      const f = $('#fila-faceid');
+      if (f && !okFid && !(leerBloqueo() || {}).cred) f.innerHTML = '<p class="nota izq">Face ID no está disponible para esta app en este teléfono (revisa que Face ID esté configurado en Ajustes del iPhone). Puedes usar el PIN.</p>';
+    });
   }
 
   function irA(v) { vista = v; render(); window.scrollTo(0, 0); }
@@ -959,8 +963,11 @@
       <div class="card-cab"><h3>Privacidad</h3></div>
       <label class="campo switch"><span>Ocultar los montos <small>(también con el 👁️ de arriba)</small></span><input type="checkbox" data-act-cambio="ocultar" ${oculto ? 'checked' : ''}></label>
       <label class="campo switch"><span>Pedir PIN al abrir la app</span><input type="checkbox" data-act-cambio="bloqueo" ${bl ? 'checked' : ''}></label>
+      <div id="fila-faceid">${bl && bl.cred
+        ? `<label class="campo switch"><span>Desbloquear con Face ID ✓</span><input type="checkbox" data-act-cambio="faceid" checked></label>`
+        : `<button class="secundario" data-act="activar-faceid" ${fid}>🙂 Activar Face ID</button>
+           <p class="nota izq">${bl ? 'Desbloquea la app con tu cara; el PIN queda de respaldo.' : 'Primero te pedirá un PIN de respaldo, por si Face ID falla.'}</p>`}</div>
       ${bl ? `
-        <label class="campo switch"><span>Desbloquear con Face ID</span><input type="checkbox" data-act-cambio="faceid" ${bl.cred ? 'checked' : ''} ${fid}></label>
         <label class="campo"><span>Volver a pedirlo si la app estuvo cerrada más de</span>
           <select data-act-cambio="minutos">${[[0, 'nada (siempre)'], [1, '1 minuto'], [5, '5 minutos'], [15, '15 minutos'], [60, '1 hora']].map(([m, l]) => `<option value="${m}" ${bl.minutos === m ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <button class="link" data-act="cambiar-pin">Cambiar el PIN</button>` : ''}
@@ -1277,8 +1284,8 @@
     else if (p.tipo === 'pago') { S.seguimiento.avisoPago = p.mes; guardar(); hojaPago(p.falta); }
   }
 
-  function hojaPin() {
-    abrirHoja('PIN de la app', `<form id="f-pin">
+  function hojaPin(luegoFace) {
+    abrirHoja('PIN de la app', `<form id="f-pin" data-face="${luegoFace ? 1 : ''}">
       <p class="nota izq">Elige un PIN de 4 a 6 números. Lo pedirá la app al abrirla.<br><b>Si lo olvidas, solo podrás entrar con Face ID</b> (si lo activas) o borrando los datos de la app, así que guarda un respaldo antes.</p>
       <label class="campo"><span>PIN nuevo</span><input name="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password"></label>
       <label class="campo"><span>Repítelo</span><input name="pin2" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password"></label>
@@ -1319,7 +1326,11 @@
         const prev = leerBloqueo() || {};
         hashPin(pin, sal).then(h => {
           localStorage.setItem(CLAVE_BLOQ, JSON.stringify({ pin: h, sal, largo: pin.length, cred: prev.cred || null, minutos: prev.minutos != null ? prev.minutos : 1 }));
-          cerrarHoja(); render(); toast('PIN guardado 🔒');
+          render();
+          if (form.dataset.face) abrirHoja('PIN guardado 🔒', `<p class="asis-ayuda">Ahora activa Face ID: el iPhone te va a pedir confirmar con tu cara.</p>
+            <button class="primario" data-act="activar-faceid">🙂 Activar Face ID</button>
+            <button class="secundario" data-act="cerrar">Ahora no, solo PIN</button>`);
+          else { cerrarHoja(); toast('PIN guardado 🔒'); }
         });
         break;
       }
@@ -1645,6 +1656,7 @@
     'pin-borrar': () => { pinTecleado = pinTecleado.slice(0, -1); pintarPuntos(); },
     faceid: () => usarFaceId(),
     'cambiar-pin': () => hojaPin(),
+    'activar-faceid': () => { if (!leerBloqueo()) return hojaPin(true); cerrarHoja(); activarFaceId(); },
     'olvide-pin': () => {
       const bl = leerBloqueo();
       const m = $('#candado .cand-msg');
