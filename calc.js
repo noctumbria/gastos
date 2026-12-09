@@ -525,10 +525,10 @@
   const PALABRAS_CAT = {
     'Transporte': 'uber didi cabify taxi bip metro micro bencina combustible estacionamiento peaje colectivo bus pasaje copec shell aramco petrobras enex autopista tag movilidad',
     'Comida fuera / delivery': 'almuerzo comida cena desayuno once rappi pedidosya delivery sushi pizza completo cafe starbucks mcdonald mcdonalds burger hamburguesa restaurant restorant colacion empanada kfc dominos doggis juan maestro dunkin tarragona telepizza papa johns wendys subway sushi bar cafeteria',
-    'Mercado extra': 'super supermercado lider jumbo unimarc tottus isabel feria verdura verduras pan almacen minimarket acuenta oxxo ok market express mayorista',
+    'Mercado extra': 'super supermercado lider jumbo unimarc tottus isabel feria verdura verduras pan almacen minimarket acuenta oxxo ok market express mayorista bodega kiosco quiosco negocio botilleria',
     'Salud y farmacia': 'farmacia remedio remedios cruz verde salcobrand ahumada doctor medico dentista examen consulta simi clinica',
     'Cuidado personal': 'peluqueria corte barberia perfume crema shampoo manicure',
-    'Salidas y entretencion': 'cine carrete bar cerveza copete copas entrada concierto disco juego fiesta pub cinemark cineplanet hoyts puntoticket ticketmaster botilleria',
+    'Salidas y entretencion': 'cine carrete bar cerveza copete copas entrada concierto disco juego fiesta pub cinemark cineplanet hoyts puntoticket ticketmaster',
     'Ropa y calzado': 'ropa polera zapatillas zapatos pantalon chaqueta poleron calcetines zara bershka adidas nike',
     'Hogar': 'hogar casa sodimac easy limpieza detergente mueble ferreteria homecenter construmart',
     'Suscripciones y apps': 'netflix spotify disney hbo youtube icloud prime suscripcion app apple',

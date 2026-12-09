@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Calc;
   const CLAVE = 'gastos-app.v1';          // la clave no cambia entre versiones de datos: normalizar() migra
-  const VERSION_APP = '2.5.0';
+  const VERSION_APP = '2.6.0';
 
   let S = null;                 // estado (ver Calc.estadoVacio)
   let vista = 'inicio';
@@ -505,7 +505,13 @@
       <div class="hero-lbl">${r.restante < 0 ? 'Te pasaste por' : (r.estado === 'pasado' ? 'Te sobró' : 'Te quedan')}</div>
       <div class="hero-monto">${P(Math.abs(r.restante))}</div>
       <div class="hero-sub">${sub}</div>`;
-    return `${cabecera}${avisoRespaldo}
+    const anotar = r.estado === 'actual' ? (() => {
+      const hoyN = S.movs.filter(m => m.fecha === C.hoyISO()).length;
+      return `<form id="f-rapido" class="card anotar-inicio" autocomplete="off">
+        <label class="frase"><span>✨</span><input name="frase" placeholder="${hoyN ? 'Anota otro: «3 lucas bodega»' : '¿Gastaste algo hoy? «3 lucas bodega»'}" enterkeyhint="done" autocomplete="off"></label>
+        <div class="fila-anotar"><small id="prev-rapido">${hoyN ? `Hoy llevas ${plural(hoyN, 'gasto')} anotado${hoyN === 1 ? '' : 's'}` : 'Escribe o toca el micrófono del teclado y dicta'}</small><button class="btn-chico">Anotar</button></div>
+      </form>`; })() : '';
+    return `${cabecera}${anotar}${avisoRespaldo}
     <section class="hero ${r.restante < 0 ? 'neg' : (r.estado === 'actual' && r.disponible > 0 && r.quedaHoy < 0) ? 'ojo' : ''}">
       ${hoyBloque}
       <div class="barra ${barraPct >= 100 ? 'llena' : barraPct >= 85 ? 'casi' : ''}"><i style="width:${barraPct}%"></i></div>
@@ -724,8 +730,7 @@
       const g = grupos[grupos.length - 1];
       if (g && g.f === m.fecha) g.l.push(m); else grupos.push({ f: m.fecha, l: [m] });
     });
-    const btnAp = S.config.applePay ? '<button class="secundario btn-ap" data-act="importar-ap">📥 Importar compras de Apple Pay</button>'
-      : '<button class="link btn-ap" data-act="guia-ap">🍏 Registrar mis compras con Apple Pay automáticamente ›</button>';
+    const btnAp = S.config.applePay ? '<button class="secundario btn-ap" data-act="importar-ap">📥 Importar compras de Apple Pay</button>' : '';
     return `${seg}${btnAp}<div class="resumen-lin"><span>${plural(movs.length, 'gasto')}${filtroCat ? ' en ' + esc(catDe(filtroCat).nombre) : ''}</span><b>${P(total)}</b></div>
     ${usadas.length > 1 ? `<div class="chips scroll">
       <button class="chip ${filtroCat ? '' : 'sel'}" data-act="filtro" data-id="">Todos</button>
@@ -1187,9 +1192,9 @@
   }
 
   // ================================================================ hojas (formularios)
-  function hojaGasto(m) {
+  function hojaGasto(m, previo) {
     const nuevo = !m;
-    m = m || { fecha: fechaDefault(), cat: '', desc: '', monto: 0, medio: localStorage.getItem(CLAVE + '.medio') || 'Débito', nota: '' };
+    m = m || Object.assign({ fecha: fechaDefault(), cat: '', desc: '', monto: 0, medio: localStorage.getItem(CLAVE + '.medio') || 'Débito', nota: '' }, previo || {});
     const descs = [...new Set(S.movs.slice().sort((a, b) => b.fecha.localeCompare(a.fecha)).map(x => x.desc).filter(Boolean))].slice(0, 200);
     const esFav = !nuevo && S.favoritos.some(f => C.normal(f.desc) === C.normal(m.desc) && f.cat === m.cat && f.monto === m.monto);
     abrirHoja(nuevo ? 'Nuevo gasto' : 'Editar gasto', `${nuevo ? chipsRapidos('hoja') : ''}<form id="f-gasto" data-id="${m.id || ''}">
@@ -1210,7 +1215,7 @@
       ${nuevo ? '' : `<button type="button" class="secundario" data-act="duplicar-mov" data-id="${m.id}">Anotar otro igual hoy</button>
         ${esFav ? '' : `<button type="button" class="secundario" data-act="fav-de-mov" data-id="${m.id}">⭐ Agregar a gastos rápidos</button>`}
         <button type="button" class="peligro" data-act="borrar-mov" data-id="${m.id}">Eliminar gasto</button>`}
-    </form>`, nuevo ? '[name=monto]' : null);
+    </form>`, nuevo ? (previo && previo.monto ? '[name=desc]' : '[name=frase]') : null);
   }
 
   function hojaCuenta(key) {
@@ -1417,11 +1422,24 @@
       <p class="nota">Este recordatorio sale una vez al mes. El consejo «Págate primero» queda en el Inicio hasta que lo hagas.</p>`);
   }
 
+  /** Si ayer no se anotó nada, pregunta una vez si hubo gastos. */
+  function revisarAyer() {
+    const ayer = C.sumarDias(C.hoyISO(), -1);
+    if (S.seguimiento.ayer === ayer || C.mesDe(ayer) < S.config.inicio || S.movs.some(m => m.fecha === ayer)) return;
+    if (!S.movs.length && !S.config.applePay) { S.seguimiento.ayer = ayer; guardar(); return; }   // recién partiendo: no molestar
+    S.seguimiento.ayer = ayer; guardar();
+    const d = new Date(ayer + 'T12:00:00');
+    abrirHoja(conNombre('Un momento', ', '), `<p class="asis-ayuda">Ayer, <b>${['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'][d.getDay()]} ${fechaCorta(ayer)}</b>, no anotaste ningún gasto. ¿Gastaste algo?</p>
+      <button class="primario" data-act="anotar-ayer" data-f="${ayer}">Sí, anotar lo de ayer</button>
+      <button class="secundario" data-act="sin-gastos-ayer">No gasté nada ✓</button>
+      <p class="nota">Anotar todo, hasta lo chico, es lo que te muestra en qué se va la plata.</p>`);
+  }
+
   /** Al abrir la app: muestra un chequeo pendiente (uno a la vez) y lo marca como visto. */
   function revisarSeguimiento() {
     if (bloqueado || !S || !S.config.configurado || vista === 'asistente' || $('#hoja').classList.contains('ver')) return;
     const p = C.chequeoPendiente(S);
-    if (!p) return;
+    if (!p) return revisarAyer();
     if (p.tipo === 'cierre') { S.seguimiento.cierre = p.mes; guardar(); hojaCierre(p.mes); }
     else if (p.tipo === 'semana') { S.seguimiento.revision = p.lunes; guardar(); hojaRevision(p.lunes); }
     else if (p.tipo === 'pago') { S.seguimiento.avisoPago = p.mes; guardar(); hojaPago(p.falta); }
@@ -1507,6 +1525,24 @@
           mesSel = C.mesActual();
         }, { conDeshacer: true, msg: `${plural(elegidas.length, 'gasto importado', 'gastos importados')} de Apple Pay ✓` });
         importPend = null;
+        break;
+      }
+      case 'f-rapido': {
+        const txt = v('frase');
+        if (!txt) return hojaGasto();
+        const r = C.interpretarFrase(S, txt);
+        const medio = r.medio || localStorage.getItem(CLAVE + '.medio') || 'Débito';
+        if (!(r.monto > 0) || !r.cat) {            // falta algo: abrir el formulario con lo que se entendió
+          return hojaGasto(null, { monto: r.monto > 0 ? r.monto : 0, desc: r.desc, cat: r.cat || '', medio });
+        }
+        deshacer = JSON.stringify(S);
+        cambiar(() => {
+          S.movs.push({ id: C.nuevoId(), creado: Date.now(), fecha: C.hoyISO(), cat: r.cat, desc: r.desc || catDe(r.cat).nombre, monto: r.monto, medio, nota: '' });
+          mesSel = C.mesActual();
+        });
+        const extra = mensajeGasto(r.monto);
+        toast(`${r.desc || catDe(r.cat).nombre} ${P(r.monto)} ✓` + (extra.includes('·') ? ' · ' + extra.split('·')[1].trim() : ''), true);
+        try { navigator.vibrate && navigator.vibrate(12); } catch (e) { /* sin vibración */ }
         break;
       }
       case 'f-gasto': {
@@ -1720,6 +1756,8 @@
     mes: b => { mesSel = C.sumarMeses(mesSel, Number(b.dataset.d)); render(); },
     'mes-hoy': () => { mesSel = C.mesActual(); render(); },
     nuevo: () => hojaGasto(),
+    'anotar-ayer': b => hojaGasto(null, { fecha: b.dataset.f }),
+    'sin-gastos-ayer': () => { cerrarHoja(); toast('¡Bien! Un día sin gastos ⭐'); },
     'editar-mov': b => hojaGasto(S.movs.find(m => m.id === b.dataset.id)),
     'duplicar-mov': b => {
       const m = S.movs.find(x => x.id === b.dataset.id);
@@ -1929,6 +1967,7 @@
   });
   document.addEventListener('submit', e => { e.preventDefault(); enviar(e.target); });
   document.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.form && e.target.form.id === 'f-rapido') return;      // Enter = Anotar
     if (e.key === 'Enter' && (e.target.name === 'frase' || (e.target.form && e.target.form.id === 'f-buscar'))) { e.preventDefault(); e.target.blur(); }
   });
   document.addEventListener('change', e => {
@@ -1970,6 +2009,12 @@
       return;
     }
     if (f && f.id === 'f-buscar') return actualizarBusqueda(f);
+    if (f && f.id === 'f-rapido') {
+      const r = C.interpretarFrase(S, t.value), el = $('#prev-rapido'), c = r.cat && catDe(r.cat);
+      if (el) el.innerHTML = !t.value.trim() ? 'Escribe o toca el micrófono del teclado y dicta'
+        : `→ ${r.monto ? '<b>' + P(r.monto) + '</b>' : '<span class="pend">¿cuánto?</span>'} · ${c ? esc(c.emoji + ' ' + c.nombre) : '<span class="pend">elegirás la categoría</span>'}${r.desc ? ' · ' + esc(r.desc) : ''}${r.medio ? ' · ' + esc(r.medio) : ''}`;
+      return;
+    }
     if (f && f.id === 'f-gasto' && t.name === 'frase') return aplicarFrase(f, t.value);
     if (f && f.id === 'f-gasto' && t.name === 'desc' && !f.elements.cat.value) {
       const prev = S.movs.find(x => x.desc && C.normal(x.desc) === C.normal(t.value));
