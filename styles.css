@@ -452,3 +452,46 @@ i.revisar { font-style: normal; font-size: 11px; font-weight: 600; color: var(--
 .fila-anotar { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .fila-anotar small { flex: 1; min-width: 0; }
 .fila-anotar small b { color: var(--texto); }
+
+/* ---------- v3.0: inicio por secciones, ajustes por grupos, guías ---------- */
+#vista.anim { animation: aparecer .22s ease-out; }
+@keyframes aparecer { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { #vista.anim { animation: none; } }
+.ver-mas-fila { display: flex; flex-direction: column; align-items: center; gap: 2px; margin: 2px 0 18px; }
+.ver-mas-fila .secundario { margin: 0; }
+.link.chico { font-size: 13px; padding: 6px 0 2px; text-align: center; width: 100%; }
+.mes-aviso { text-align: center; background: var(--acento-bg); color: var(--acento); }
+.mes-aviso b { text-decoration: underline; }
+
+/* primeros pasos */
+.primeros { padding-bottom: 8px; }
+.primeros .barra { margin: 2px 0 6px; }
+.paso-ini { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 0; border-top: 1px solid var(--linea); font-size: 15px; text-align: left; }
+.paso-ini > span:nth-child(2) { flex: 1; }
+.paso-ini i { font-style: normal; color: var(--acento); font-size: 20px; }
+.paso-ini.hecho { color: var(--suave); text-decoration: line-through; }
+.paso-ini.hecho .check { background: var(--acento-2); border-color: var(--acento-2); }
+
+/* guías en pantallas vacías */
+.vacio-guia { text-align: center; padding: 18px 10px 10px; color: var(--suave); }
+.vacio-guia > span { display: block; font-size: 34px; margin-bottom: 6px; }
+.vacio-guia p { margin: 0 0 12px; font-size: 14.5px; line-height: 1.5; }
+.vacio-guia p b { color: var(--texto); }
+.vacio-guia.grande { padding: 40px 18px 20px; }
+.vacio-guia .primario { max-width: 260px; margin: 0 auto; }
+
+/* índice de ajustes */
+.aj-lista { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.fila-aj { display: flex; align-items: center; gap: 14px; width: 100%; background: var(--card); border-radius: 16px; padding: 14px 16px; box-shadow: var(--sombra); margin-bottom: 10px; text-align: left; }
+.aj-lista .fila-aj { margin: 0; }
+.fila-aj > div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fila-aj b { font-size: 16px; font-weight: 600; }
+.fila-aj small { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fila-aj i { font-style: normal; color: var(--suave); font-size: 22px; }
+.aj-ico { width: 38px; height: 38px; border-radius: 11px; background: var(--acento-bg); display: grid; place-items: center; font-size: 19px; flex: none; }
+.campo.switch small.det { display: block; color: var(--suave); font-size: 12.5px; margin-top: 1px; }
+
+/* letra un poco más grande en los textos más chicos */
+.tile small, .stats small, .graf .col span, .leyenda, .hero-pie { font-size: 12.5px; }
+.stats span, .tile span { font-size: 12.5px; }
+.fila2 > .campo { margin-top: 0 !important; }

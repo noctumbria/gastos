@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Calc;
   const CLAVE = 'gastos-app.v1';          // la clave no cambia entre versiones de datos: normalizar() migra
-  const VERSION_APP = '2.6.0';
+  const VERSION_APP = '3.0.0';
 
   let S = null;                 // estado (ver Calc.estadoVacio)
   let vista = 'inicio';
@@ -12,6 +12,9 @@
   let subGastos = 'lista';      // lista | analisis
   let filtroCat = '';
   let paso = 0;                 // paso del asistente
+  let verMas = false;           // Inicio: secciones extra abiertas
+  let secAj = '';               // Ajustes: grupo abierto ('' = índice)
+  let vistaPrevia = '';         // para animar solo al cambiar de pantalla
   let deshacer = null;          // copia del estado antes de un borrado
 
   const $ = sel => document.querySelector(sel);
@@ -287,10 +290,12 @@
          <button class="flecha" data-act="mes" data-d="-1" aria-label="Mes anterior">‹</button>
          <button class="titulo-mes" data-act="mes-hoy">${esc(C.nombreMes(mesSel))}${mesSel === C.mesActual() ? '' : ' <small>volver a hoy</small>'}</button>
          <button class="flecha" data-act="mes" data-d="1" aria-label="Mes siguiente">›</button>
-         <button class="engranaje" data-act="ir" data-v="ajustes" aria-label="Ajustes">${ico('ajustes')}</button>`
-      : `<button class="flecha" data-act="ir" data-v="inicio" aria-label="Volver">‹</button>
-         <span class="titulo-mes">${({ plan: 'Mi plan', sueldos: 'Mis sueldos' })[vista] || 'Ajustes'}</span><span class="flecha"></span><span class="engranaje"></span>`;
+         <button class="engranaje" data-act="ir-aj" data-sec="" aria-label="Ajustes">${ico('ajustes')}</button>`
+      : `<button class="flecha" data-act="${vista === 'ajustes' && secAj ? 'aj-volver' : 'ir'}" data-v="inicio" aria-label="Volver">‹</button>
+         <span class="titulo-mes">${({ plan: 'Mi plan', sueldos: 'Mis sueldos' })[vista] || (secAj ? (GRUPOS_AJ.find(g => g[0] === secAj) || [, , 'Ajustes'])[2] : 'Ajustes')}</span><span class="flecha"></span><span class="engranaje"></span>`;
     main.innerHTML = ({ inicio: vInicio, movs: vMovs, cuentas: vCuentas, ahorro: vAhorro, ajustes: vAjustes, plan: vPlan, sueldos: vSueldos })[vista]();
+    const clavePantalla = vista + '/' + secAj;
+    if (clavePantalla !== vistaPrevia) { main.classList.remove('anim'); void main.offsetWidth; main.classList.add('anim'); vistaPrevia = clavePantalla; }
     document.querySelectorAll('#tabs [data-v]').forEach(b => b.classList.toggle('activa', b.dataset.v === vista));
     if (vista === 'ajustes') faceIdDisponible().then(okFid => {
       const f = $('#fila-faceid');
@@ -298,7 +303,7 @@
     });
   }
 
-  function irA(v) { vista = v; render(); window.scrollTo(0, 0); }
+  function irA(v, sec = '') { vista = v; if (v === 'ajustes') secAj = sec; else verMas = verMas && v === 'inicio'; render(); window.scrollTo(0, 0); }
 
   const segmento = (act, actual, ops) => `<div class="segmento n${ops.length}">${ops.map(([v, l]) =>
     `<button class="${actual === v ? 'sel' : ''}" data-act="${act}" data-v="${v}">${l}</button>`).join('')}</div>`;
@@ -453,6 +458,43 @@
   }
 
   // ================================================================ vistas
+  const SECCIONES_INICIO = [
+    ['anotar', '✨ Anotar un gasto', 'Escribe o dicta «3 lucas bodega»'],
+    ['hoy', '💰 Hoy puedes gastar', 'Tu límite de hoy y lo que queda del mes'],
+    ['consejo', '💡 Consejo del día', 'El consejo más importante del asistente'],
+    ['rapidos', '⭐ Gastos rápidos', 'Tus favoritos de un toque'],
+    ['resumen', '📊 Ingresos, cuentas y ahorro', 'Las tres tarjetas del mes'],
+    ['semana', '🔥 Tu semana', 'Racha y reto semanal'],
+    ['asistente', '🤖 Todos los consejos', 'El asistente de ahorro completo'],
+    ['porpagar', '🧾 Por pagar', 'Cuentas del mes sin pagar'],
+    ['reparto', '🥧 Cómo se reparte tu plata', 'Ingresos, cuentas, ahorro y gastos'],
+    ['categorias', '🏷️ Por categoría', 'Cuánto llevas contra cada tope'],
+    ['ultimos', '🕒 Últimos gastos', 'Los 5 más recientes']
+  ];
+  const SECCIONES_BASE = ['anotar', 'hoy', 'consejo', 'rapidos', 'ultimos'];
+  const seccionesVisibles = () => Array.isArray(S.config.seccionesInicio) ? S.config.seccionesInicio : SECCIONES_BASE;
+
+  function primerosPasos() {
+    if (S.config.guiaOculta) return '';
+    const ing = C.ingresosMes(S, C.mesActual());
+    const pasos = [
+      [S.config.sueldo > 0, 'Escribe tu sueldo', 'ir-aj', 'tu'],
+      [S.movs.length > 0, 'Anota tu primer gasto', 'enfocar-anotar', ''],
+      [S.metas.some(m => !m.hasta), 'Crea una meta de ahorro', 'nueva-meta', ''],
+      [ing.recibido, 'Registra el sueldo de este mes', 'ingresos', ''],
+      [!!S.config.ultimoRespaldo, 'Guarda un respaldo', 'ir-aj', 'respaldo']
+    ];
+    const listos = pasos.filter(p => p[0]).length;
+    if (listos === pasos.length) return '';
+    return `<section class="card primeros">
+      <div class="card-cab"><h3>🚀 Tus primeros pasos</h3><span>${listos} de ${pasos.length}</span></div>
+      <div class="barra fina"><i style="width:${listos / pasos.length * 100}%"></i></div>
+      ${pasos.map(([ok, txt, act, sec]) => `<button class="paso-ini ${ok ? 'hecho' : ''}" ${ok ? 'disabled' : `data-act="${act}" ${sec ? `data-sec="${sec}"` : ''}`}>
+        <span class="check">${ok ? '✓' : ''}</span><span>${txt}</span>${ok ? '' : '<i>›</i>'}</button>`).join('')}
+      <button class="link chico" data-act="ocultar-guia">Ocultar esta guía</button>
+    </section>`;
+  }
+
   function vInicio() {
     const r = C.resumenMes(S, mesSel);
     const barraPct = r.disponible > 0 ? Math.min(100, Math.max(0, r.gastado / r.disponible * 100)) : 100;
@@ -469,7 +511,7 @@
       const u = S.config.ultimoRespaldo;
       const dias = u ? Math.floor((Date.now() - new Date(u)) / 864e5) : null;
       if (dias != null && dias < 14) return '';
-      return `<button class="aviso" data-act="ir" data-v="ajustes">💾 ${dias == null ? 'Aún no guardas un respaldo' : `Hace ${dias} días que no guardas un respaldo`}. Tócame.</button>`;
+      return `<button class="aviso" data-act="ir-aj" data-sec="respaldo">💾 ${dias == null ? 'Aún no guardas un respaldo' : `Hace ${dias} días que no guardas un respaldo`}. Tócame.</button>`;
     })();
 
     const q = S.config.quincena;
@@ -511,74 +553,87 @@
         <label class="frase"><span>✨</span><input name="frase" placeholder="${hoyN ? 'Anota otro: «3 lucas bodega»' : '¿Gastaste algo hoy? «3 lucas bodega»'}" enterkeyhint="done" autocomplete="off"></label>
         <div class="fila-anotar"><small id="prev-rapido">${hoyN ? `Hoy llevas ${plural(hoyN, 'gasto')} anotado${hoyN === 1 ? '' : 's'}` : 'Escribe o toca el micrófono del teclado y dicta'}</small><button class="btn-chico">Anotar</button></div>
       </form>`; })() : '';
-    return `${cabecera}${anotar}${avisoRespaldo}
-    <section class="hero ${r.restante < 0 ? 'neg' : (r.estado === 'actual' && r.disponible > 0 && r.quedaHoy < 0) ? 'ojo' : ''}">
-      ${hoyBloque}
-      <div class="barra ${barraPct >= 100 ? 'llena' : barraPct >= 85 ? 'casi' : ''}"><i style="width:${barraPct}%"></i></div>
-      <div class="hero-pie"><span>Gastado ${P(r.gastado)}</span><span>de ${P(Math.max(r.disponible, 0))}</span></div>
-    </section>
-
-    <div class="tiles">
-      <button class="tile" data-act="ingresos"><span>Ingresos</span><b>${P(r.ingresos.total)}</b>
-        <small class="${r.ingresos.recibido ? 'ok' : ''}">${r.ingresos.recibido ? 'recibido ✓' : r.estado === 'actual' ? 'por recibir' : 'sueldo'}${r.ingresos.extras ? ' + extra' : ''}</small></button>
-      <button class="tile" data-act="ir" data-v="cuentas"><span>Cuentas</span><b>${P(r.totalCuentas)}</b>
-        <small class="${r.pendientes ? 'pend' : 'ok'}">${r.pendientes ? r.pendientes + ' por pagar' : (r.cuentas.length ? 'todo pagado ✓' : 'sin cuentas')}</small></button>
-      <button class="tile" data-act="ir" data-v="ahorro"><span>Ahorro</span><b>${P(r.meta)}</b>
-        <small class="${metaOk ? 'ok' : 'pend'}">${r.apartado == null ? 'por apartar' : metaOk ? 'apartado ✓' : 'llevas ' + P(r.apartado)}</small></button>
-    </div>
-    ${nota ? `<p class="nota">${nota}</p>` : ''}
-
-    ${r.estado === 'actual' && (chipsRapidos('inicio') || S.config.applePay) ? `<section class="card rapidos-card"><div class="card-cab"><h3>Anotar rápido</h3><span>un toque</span></div>${chipsRapidos('inicio')}
-      ${S.config.applePay ? '<button class="link" data-act="importar-ap">📥 Importar compras de Apple Pay</button>' : ''}</section>` : ''}
-
-    ${(() => { const n = S.movs.filter(m => m.revisar).length; return n ? `<button class="aviso" data-act="ver-revisar">🍏 ${plural(n, 'compra de Apple Pay', 'compras de Apple Pay')} sin categoría: tócame para elegirla</button>` : ''; })()}
-    ${r.estado === 'actual' ? tarjetaSemana() : ''}
-
-    ${tips.length ? `<section class="card consejos">
-      <div class="card-cab"><h3>Tu asistente de ahorro</h3></div>
-      ${tips.slice(0, 3).map(c => `<div class="consejo c-${c.id}"><span class="c-emo">${c.emoji}</span><div><b>${esc(c.titulo)}</b><p>${esc(c.texto)}</p>
-        ${c.accion ? `<button class="btn-chico" data-act="${c.accion.act}" ${c.accion.monto ? `data-monto="${c.accion.monto}"` : ''}>${esc(c.accion.label)}</button>` : ''}</div></div>`).join('')}
-    </section>` : ''}
-
-    <section class="card reparto">
-      <div class="card-cab"><h3>Cómo se reparte tu plata</h3></div>
-      <div class="apilada">${segs.map(([k, v]) => `<i class="s-${k}" style="width:${v / base * 100}%"></i>`).join('')}</div>
-      ${lin('Ingresos', P(r.ingresos.total), '', 'ingresos')}
-      ${lin('<i class="pt s-fijo"></i>Cuentas fijas', '−' + P(r.totalFijos))}
-      ${r.totalCuotas ? lin('<i class="pt s-cuota"></i>Cuotas', '−' + P(r.totalCuotas)) : ''}
-      ${r.totalAdicionales ? lin('<i class="pt s-adic"></i>Gastos adicionales', '−' + P(r.totalAdicionales)) : ''}
-      ${lin('<i class="pt s-aho"></i>Ahorro', '−' + P(r.meta))}
-      ${lin('Para el día a día', P(r.disponible), 'total')}
-      ${lin('<i class="pt s-gas"></i>Gastado', '−' + P(r.gastado))}
-      ${lin('<i class="pt s-libre"></i>' + (r.restante < 0 ? 'Te pasaste' : 'Te queda'), P(r.restante), 'total ' + (r.restante < 0 ? 'rojo' : ''))}
-    </section>
-
-    ${pend.length ? `<section class="card">
-      <div class="card-cab"><h3>Por pagar</h3><span>${P(r.montoPendiente)}</span></div>
-      ${pend.slice(0, 5).map(c => `<div class="fila-cuenta">
-        <div><b>${esc(c.nombre)}</b><small>${c.dia ? 'vence el ' + c.dia : esc(c.tipo)}</small></div>
-        <span class="monto">${P(c.monto)}</span>
-        <button class="btn-chico" data-act="cuenta" data-k="${c.key}">Pagar</button></div>`).join('')}
-      ${pend.length > 5 ? `<button class="link" data-act="ir" data-v="cuentas">Ver las ${pend.length}</button>` : ''}
-    </section>` : ''}
-
-    <section class="card">
-      <div class="card-cab"><h3>Por categoría</h3><span>${r.totalTopes ? 'topes ' + P(r.totalTopes) : ''}</span></div>
-      ${cats.length ? cats.map(x => {
-        const p = x.tope > 0 ? Math.min(100, x.gastado / x.tope * 100) : (x.gastado ? 100 : 0);
-        const cls = x.tope > 0 && x.gastado > x.tope ? 'llena' : x.pct >= 0.85 && x.tope > 0 ? 'casi' : x.tope === 0 && x.gastado ? 'sin' : '';
-        return `<button class="fila-cat" data-act="ver-cat" data-id="${x.cat.id}">
-          <span class="emo">${esc(x.cat.emoji)}</span>
-          <div class="cat-info"><div class="cat-lin"><span>${esc(x.cat.nombre)}</span>
-            <span class="${cls === 'llena' ? 'rojo' : ''}">${P(x.gastado)}${x.tope ? ' <small>/ ' + P(x.tope) + '</small>' : ''}</span></div>
-            <div class="barra fina ${cls}"><i style="width:${p}%"></i></div></div></button>`;
-      }).join('') : '<p class="vacio">Pon topes a tus categorías en Ajustes para ver cómo vas.</p>'}
-    </section>
-
-    <section class="card">
-      <div class="card-cab"><h3>Últimos gastos</h3>${ult.length ? '<button class="link" data-act="ir" data-v="movs">Ver todos</button>' : ''}</div>
-      ${ult.length ? ult.map(filaMov).join('') : `<p class="vacio">Nada anotado ${r.estado === 'actual' ? 'este mes' : 'en ' + mesMin(mesSel)}. Toca <b>+</b> para anotar un gasto.</p>`}
-    </section>`;
+    const consejoHtml = c => `<div class="consejo c-${c.id}"><span class="c-emo">${c.emoji}</span><div><b>${esc(c.titulo)}</b><p>${esc(c.texto)}</p>
+        ${c.accion ? `<button class="btn-chico" data-act="${c.accion.act}" ${c.accion.monto ? `data-monto="${c.accion.monto}"` : ''}>${esc(c.accion.label)}</button>` : ''}</div></div>`;
+    const rapidosHtml = r.estado === 'actual' && (chipsRapidos('inicio') || S.config.applePay) ? `<section class="card rapidos-card"><div class="card-cab"><h3>Anotar rápido</h3><span>un toque</span></div>${chipsRapidos('inicio')}
+      ${S.config.applePay ? '<button class="link" data-act="importar-ap">📥 Importar compras de Apple Pay</button>' : ''}</section>` : '';
+    const secc = {
+      anotar: anotar,
+      hoy: `<section class="hero ${r.restante < 0 ? 'neg' : (r.estado === 'actual' && r.disponible > 0 && r.quedaHoy < 0) ? 'ojo' : ''}">
+        ${hoyBloque}
+        <div class="barra ${barraPct >= 100 ? 'llena' : barraPct >= 85 ? 'casi' : ''}"><i style="width:${barraPct}%"></i></div>
+        <div class="hero-pie"><span>Gastado ${P(r.gastado)}</span><span>de ${P(Math.max(r.disponible, 0))}</span></div>
+      </section>`,
+      consejo: tips.length ? `<section class="card consejos">${consejoHtml(tips[0])}
+        ${tips.length > 1 && !verMas && !seccionesVisibles().includes('asistente') ? `<button class="link chico" data-act="ver-mas">Ver ${plural(tips.length - 1, 'consejo más', 'consejos más')}</button>` : ''}</section>` : '',
+      rapidos: rapidosHtml,
+      resumen: `<div class="tiles">
+        <button class="tile" data-act="ingresos"><span>Ingresos</span><b>${P(r.ingresos.total)}</b>
+          <small class="${r.ingresos.recibido ? 'ok' : ''}">${r.ingresos.recibido ? 'recibido ✓' : r.estado === 'actual' ? 'por recibir' : 'sueldo'}${r.ingresos.extras ? ' + extra' : ''}</small></button>
+        <button class="tile" data-act="ir" data-v="cuentas"><span>Cuentas</span><b>${P(r.totalCuentas)}</b>
+          <small class="${r.pendientes ? 'pend' : 'ok'}">${r.pendientes ? r.pendientes + ' por pagar' : (r.cuentas.length ? 'todo pagado ✓' : 'sin cuentas')}</small></button>
+        <button class="tile" data-act="ir" data-v="ahorro"><span>Ahorro</span><b>${P(r.meta)}</b>
+          <small class="${metaOk ? 'ok' : 'pend'}">${r.apartado == null ? 'por apartar' : metaOk ? 'apartado ✓' : 'llevas ' + P(r.apartado)}</small></button>
+      </div>${nota ? `<p class="nota">${nota}</p>` : ''}`,
+      semana: r.estado === 'actual' ? tarjetaSemana() : '',
+      asistente: (() => {
+        const resto = seccionesVisibles().includes('consejo') ? tips.slice(1) : tips;
+        return resto.length ? `<section class="card consejos"><div class="card-cab"><h3>Tu asistente de ahorro</h3></div>${resto.map(consejoHtml).join('')}</section>` : '';
+      })(),
+      porpagar: pend.length ? `<section class="card">
+        <div class="card-cab"><h3>Por pagar</h3><span>${P(r.montoPendiente)}</span></div>
+        ${pend.slice(0, 5).map(c => `<div class="fila-cuenta">
+          <div><b>${esc(c.nombre)}</b><small>${c.dia ? 'vence el ' + c.dia : esc(c.tipo)}</small></div>
+          <span class="monto">${P(c.monto)}</span>
+          <button class="btn-chico" data-act="cuenta" data-k="${c.key}">Pagar</button></div>`).join('')}
+        ${pend.length > 5 ? `<button class="link" data-act="ir" data-v="cuentas">Ver las ${pend.length}</button>` : ''}
+      </section>` : '',
+      reparto: `<section class="card reparto">
+        <div class="card-cab"><h3>Cómo se reparte tu plata</h3></div>
+        <div class="apilada">${segs.map(([k, v]) => `<i class="s-${k}" style="width:${v / base * 100}%"></i>`).join('')}</div>
+        ${lin('Ingresos', P(r.ingresos.total), '', 'ingresos')}
+        ${lin('<i class="pt s-fijo"></i>Cuentas fijas', '−' + P(r.totalFijos))}
+        ${r.totalCuotas ? lin('<i class="pt s-cuota"></i>Cuotas', '−' + P(r.totalCuotas)) : ''}
+        ${r.totalAdicionales ? lin('<i class="pt s-adic"></i>Gastos adicionales', '−' + P(r.totalAdicionales)) : ''}
+        ${lin('<i class="pt s-aho"></i>Ahorro', '−' + P(r.meta))}
+        ${lin('Para el día a día', P(r.disponible), 'total')}
+        ${lin('<i class="pt s-gas"></i>Gastado', '−' + P(r.gastado))}
+        ${lin('<i class="pt s-libre"></i>' + (r.restante < 0 ? 'Te pasaste' : 'Te queda'), P(r.restante), 'total ' + (r.restante < 0 ? 'rojo' : ''))}
+      </section>`,
+      categorias: `<section class="card">
+        <div class="card-cab"><h3>Por categoría</h3><span>${r.totalTopes ? 'topes ' + P(r.totalTopes) : ''}</span></div>
+        ${cats.length ? cats.map(x => {
+          const p = x.tope > 0 ? Math.min(100, x.gastado / x.tope * 100) : (x.gastado ? 100 : 0);
+          const cls = x.tope > 0 && x.gastado > x.tope ? 'llena' : x.pct >= 0.85 && x.tope > 0 ? 'casi' : x.tope === 0 && x.gastado ? 'sin' : '';
+          return `<button class="fila-cat" data-act="ver-cat" data-id="${x.cat.id}">
+            <span class="emo">${esc(x.cat.emoji)}</span>
+            <div class="cat-info"><div class="cat-lin"><span>${esc(x.cat.nombre)}</span>
+              <span class="${cls === 'llena' ? 'rojo' : ''}">${P(x.gastado)}${x.tope ? ' <small>/ ' + P(x.tope) + '</small>' : ''}</span></div>
+              <div class="barra fina ${cls}"><i style="width:${p}%"></i></div></div></button>`;
+        }).join('') : `<div class="vacio-guia"><span>🏷️</span><p>Ponle un tope a cada categoría para ver cómo vas en el mes.</p><button class="btn-chico" data-act="ir-aj" data-sec="categorias">Poner topes</button></div>`}
+      </section>`,
+      ultimos: `<section class="card">
+        <div class="card-cab"><h3>Últimos gastos</h3>${ult.length ? '<button class="link" data-act="ir" data-v="movs">Ver todos</button>' : ''}</div>
+        ${ult.length ? ult.map(filaMov).join('') : `<div class="vacio-guia"><span>📝</span><p>${r.estado === 'actual' ? 'Aún no anotas gastos este mes. Escribe arriba, en ✨, lo que gastes: «3 lucas bodega», «uber 4500». Hasta lo más chico suma.' : 'Nada anotado en ' + mesMin(mesSel) + '.'}</p>
+          ${r.estado === 'actual' ? '<button class="btn-chico" data-act="enfocar-anotar">Anotar ahora</button>' : ''}</div>`}
+      </section>`
+    };
+    // fuera del mes actual se muestra todo (es para revisar)
+    const visibles = r.estado === 'actual' ? seccionesVisibles() : SECCIONES_INICIO.map(x => x[0]);
+    const orden = SECCIONES_INICIO.map(x => x[0]);
+    const avisoRevisar = (() => { const n = S.movs.filter(m => m.revisar).length; return n ? `<button class="aviso" data-act="ver-revisar">🍏 ${plural(n, 'compra de Apple Pay', 'compras de Apple Pay')} sin categoría: tócame para elegirla</button>` : ''; })();
+    // lo diario primero (anotar y el monto de hoy); después guía y avisos; después el resto
+    const primeras = ['anotar', 'hoy'].filter(k => visibles.includes(k));
+    const arriba = primeras.map(k => secc[k]).join('')
+      + (r.estado === 'actual' ? primerosPasos() : '') + avisoRespaldo + avisoRevisar
+      + orden.filter(k => visibles.includes(k) && !primeras.includes(k)).map(k => secc[k]).join('');
+    const ocultas = orden.filter(k => !visibles.includes(k) && secc[k]);
+    const otroMes = r.estado !== 'actual' ? `<button class="aviso mes-aviso" data-act="mes-hoy">📅 Estás viendo ${mesMin(mesSel)} ${mesSel.slice(0, 4)} · <b>Volver a hoy</b></button>` : '';
+    return `${otroMes}${cabecera}
+    ${arriba}
+    ${ocultas.length ? `${verMas ? ocultas.map(k => secc[k]).join('') : ''}
+      <div class="ver-mas-fila"><button class="secundario" data-act="ver-mas">${verMas ? 'Ver menos' : `Ver más del mes (${ocultas.length})`}</button>
+      <button class="link chico" data-act="ir-aj" data-sec="inicio">Personalizar inicio</button></div>` : `<div class="ver-mas-fila"><button class="link chico" data-act="ir-aj" data-sec="inicio">Personalizar inicio</button></div>`}`;
   }
 
   function tarjetaSemana() {
@@ -739,7 +794,7 @@
     ${grupos.length ? grupos.map(g => `<section class="card">
       <div class="card-cab"><h3>${etiquetaDia(g.f)}</h3><span>${P(g.l.reduce((t, m) => t + m.monto, 0))}</span></div>
       ${g.l.map(filaMov).join('')}</section>`).join('')
-      : `<p class="vacio grande">No hay gastos en ${mesMin(mesSel)}.<br>Toca <b>+</b> para anotar uno.</p>`}`;
+      : `<div class="vacio-guia grande"><span>📝</span><p>No hay gastos en ${mesMin(mesSel)}.<br>Anota todo lo que gastes, hasta lo más chico: es la única forma de ver en qué se va la plata. Toma 5 segundos: escribe «3 lucas bodega».</p><button class="primario" data-act="enfocar-anotar" >Anotar un gasto</button></div>`}`;
   }
 
   const FB_VACIO = { q: '', rango: '12m', desde: '', hasta: '', cat: '', medio: '', min: 0, max: 0 };
@@ -801,7 +856,7 @@
 
   function vAnalisis() {
     const a = C.analisisMes(S, mesSel);
-    if (!a.n && !a.totalPrev) return `<p class="vacio grande">No hay gastos en ${mesMin(mesSel)} ni en el mes anterior para analizar.</p>`;
+    if (!a.n && !a.totalPrev) return `<div class="vacio-guia grande"><span>📊</span><p>Aquí verás en qué se va tu plata: por categoría, por medio de pago, tus gastos más grandes y la comparación con el mes anterior.<br><b>Anota tus gastos de esta semana</b> y el análisis aparece solo.</p><button class="primario" data-act="enfocar-anotar" >Anotar un gasto</button></div>`;
     const dif = a.total - a.totalPrev;
     const delta = (act, prev) => {
       if (!prev) return act ? '<small class="pend">nuevo</small>' : '';
@@ -862,7 +917,8 @@
       return `${seg}
       <div class="resumen-lin"><span>Pagado ${P(pag)} de ${P(total)}</span><b>${cs.filter(c => c.pago).length}/${cs.length}</b></div>
       <div class="barra"><i style="width:${total ? pag / total * 100 : 0}%"></i></div>
-      ${grupo('fijo', 'Cuentas fijas', 'Sin cuentas fijas este mes. Agrégalas en la pestaña «Fijas».')}
+      ${grupo('fijo', 'Cuentas fijas', 'Sin cuentas fijas este mes. Agrega lo que pagas todos los meses (arriendo, luz, internet) en la pestaña «Fijas» o con el botón de abajo.')}
+      ${cs.some(c => c.clase === 'fijo') ? '' : '<button class="primario" data-act="nuevo-fijo">+ Agregar una cuenta fija</button>'}
       ${grupo('cuota', 'Cuotas')}
       ${grupo('adicional', 'Gastos adicionales')}
       <button class="secundario" data-act="nuevo-adicional">+ Gasto adicional de ${mesMin(mesSel)}</button>
@@ -1121,6 +1177,11 @@
     </section>`;
   }
 
+  const GRUPOS_AJ = [
+    ['tu', '👤', 'Tú y tu sueldo'], ['ahorro', '🐷', 'Ahorro'], ['categorias', '🏷️', 'Categorías y topes'],
+    ['rapidos', '⭐', 'Gastos rápidos'], ['inicio', '🏠', 'Personalizar inicio'], ['privacidad', '🔒', 'Privacidad y bloqueo'],
+    ['respaldo', '💾', 'Respaldo y datos'], ['avanzado', '⚙️', 'Avanzado']
+  ];
   function vAjustes() {
     const c = S.config;
     const r = C.resumenMes(S, C.mesActual());
@@ -1128,67 +1189,81 @@
     const u = c.ultimoRespaldo ? new Date(c.ultimoRespaldo) : null;
     const num = (k, lbl, ayuda = '') => `<label class="campo"><span>${lbl}</span>
       <input class="in-monto" data-cfg="${k}" inputmode="numeric" value="${PV(c[k])}">${ayuda ? `<small>${ayuda}</small>` : ''}</label>`;
-    return `<button class="primario" data-act="asistente">Asistente: configurar todo paso a paso</button>
-    <section class="card">
-      <div class="card-cab"><h3>Tú</h3></div>
-      <button class="link" data-act="ver-sueldos">📋 Historial de sueldos</button>
-      <label class="campo"><span>Tu nombre</span><input data-cfg="nombre" data-tipo="txt" value="${esc(c.nombre)}" placeholder="Tu nombre" autocomplete="name"></label>
-      ${num('sueldo', 'Sueldo líquido mensual', 'Se usa en todos los meses; un mes distinto se cambia tocando «Ingresos» en el Inicio.')}
-      ${num('quincena', 'Adelanto de quincena', 'Solo informativo: es parte del mismo sueldo, no se suma ni se resta.')}
-      <label class="campo"><span>Día de la quincena</span><input data-cfg="diaQuincena" data-tipo="n" inputmode="numeric" value="${c.diaQuincena}"></label>
-      <label class="campo"><span>Día en que te pagan el sueldo</span><input data-cfg="diaPago" data-tipo="dia" inputmode="numeric" value="${c.diaPago || ''}" placeholder="Fin de mes">
-        <small>Ese día la app te recuerda apartar tu ahorro antes de gastar. Vacío = fin de mes.</small></label>
-      <button class="primario" data-act="guardar-ajustes">✓ Guardar</button>
-      <p class="nota">Los cambios se guardan solos mientras escribes; este botón es para confirmar.</p>
-    </section>
-
-    <section class="card">
-      <div class="card-cab"><h3>Ahorro</h3></div>
-      <label class="campo switch"><span>Cuando termina una deuda, su cuota pasa al ahorro</span>
-        <input type="checkbox" data-cfg="sumarCuotas" ${c.sumarCuotas ? 'checked' : ''}></label>
-      <label class="campo"><span>Meses de cuentas que cubre un fondo de emergencia</span><input data-cfg="colchon" data-tipo="n" inputmode="numeric" value="${c.colchon}">
-        <small>Se usa para sugerir el objetivo de la meta «Fondo de emergencia».</small></label>
-      <label class="campo"><span>Mes en que empezaste a usar la app</span><input type="month" data-cfg="inicio" data-tipo="mes" value="${c.inicio}"></label>
-      <button class="link" data-act="ir" data-v="ahorro">Ver y editar tus metas de ahorro</button>
-    </section>
-
-    <section class="card">
-      <div class="card-cab"><h3>Categorías y topes</h3><span>${P(r.totalTopes)}</span></div>
-      <p class="nota izq">Este mes tienes ${P(libre)} para el día a día después de cuentas y ahorro.
-        ${r.totalTopes > libre ? '<b class="rojo">Tus topes suman más que eso: bájalos.</b>' : `Quedan ${P(libre - r.totalTopes)} sin asignar.`}</p>
-      ${S.categorias.map(k => `<button class="fila-cuenta" data-act="editar-cat" data-id="${k.id}">
-        <span class="emo">${esc(k.emoji)}</span><div><b>${esc(k.nombre)}</b></div>
-        <span class="monto">${k.tope ? P(k.tope) : '<small>sin tope</small>'}</span></button>`).join('')}
-      <button class="link" data-act="nueva-cat">+ Nueva categoría</button>
-      <button class="link" data-act="repartir">Repartir topes automáticamente</button>
-    </section>
-
-    <section class="card">
-      <div class="card-cab"><h3>Gastos rápidos ⭐</h3><span>${S.favoritos.length}</span></div>
-      ${S.favoritos.map((f, i) => { const c = catDe(f.cat); return `<div class="fila-cuenta"><span class="emo">${esc(c ? c.emoji : '•')}</span>
-        <div><b>${esc(f.desc)}</b><small>${esc(c ? c.nombre : '')} · ${esc(f.medio || '')}</small></div><span class="monto">${P(f.monto)}</span>
-        ${i ? `<button class="btn-chico gris" data-act="subir-fav" data-id="${f.id}" aria-label="Subir">↑</button>` : ''}
-        <button class="btn-chico gris" data-act="borrar-fav" data-id="${f.id}" aria-label="Quitar">✕</button></div>`; }).join('')
-        || '<p class="vacio">Aún no tienes. Al anotar un gasto, marca «⭐ Guardarlo como gasto rápido».</p>'}
-      <p class="nota izq">Aparecen en el Inicio y al tocar + : un toque y quedan anotados con la fecha de hoy.</p>
-    </section>
-    ${tarjetaApplePay()}
-    ${tarjetaPrivacidad()}
-    <section class="card">
-      <div class="card-cab"><h3>Respaldo</h3></div>
-      <p class="nota izq">Tus datos viven solo en este teléfono. Si borras la app o cambias de iPhone, se pierden: guarda un respaldo en OneDrive o Archivos cada tanto.
-        <br><b>${u ? 'Último respaldo: ' + u.toLocaleDateString('es-CL') : 'Todavía no guardas ninguno.'}</b></p>
-      <button class="primario" data-act="respaldar">Guardar respaldo</button>
-      <button class="secundario" data-act="importar">Restaurar un respaldo</button>
-      <button class="secundario" data-act="csv">Exportar gastos para Excel (CSV)</button>
-      <input type="file" id="archivo" accept=".json,application/json" hidden>
-    </section>
-
-    <section class="card">
-      <button class="peligro" data-act="borrar-todo">Borrar todos los datos</button>
-      <button class="secundario" data-act="buscar-actualizacion">🔄 Buscar actualización</button>
-      <p class="nota">Versión ${VERSION_APP} · ${plural(S.movs.length, 'gasto')} anotados</p>
-    </section>`;
+    const bl = leerBloqueo();
+    const resumen = {
+      tu: [c.nombre, c.sueldo ? 'sueldo ' + P(c.sueldo) : 'falta tu sueldo'].filter(Boolean).join(' · '),
+      ahorro: plural(S.metas.filter(m => !m.hasta).length, 'meta activa', 'metas activas'),
+      categorias: `${plural(S.categorias.length, 'categoría')} · topes ${P(r.totalTopes)}`,
+      rapidos: S.favoritos.length ? plural(S.favoritos.length, 'favorito') : 'ninguno todavía',
+      inicio: plural(seccionesVisibles().length, 'sección visible', 'secciones visibles'),
+      privacidad: (bl ? 'PIN activo' + (bl.cred ? ' · Face ID' : '') : 'sin PIN') + (oculto ? ' · montos ocultos' : ''),
+      respaldo: u ? 'último: ' + u.toLocaleDateString('es-CL') : '⚠️ sin respaldo',
+      avanzado: 'asistente, Apple Pay, actualizaciones'
+    };
+    const grupos = {
+      tu: () => `<section class="card">
+        <label class="campo"><span>Tu nombre</span><input data-cfg="nombre" data-tipo="txt" value="${esc(c.nombre)}" placeholder="Tu nombre" autocomplete="name"></label>
+        ${num('sueldo', 'Sueldo líquido mensual', 'Se usa en todos los meses; el sueldo real de cada mes lo registras tocando «Ingresos».')}
+        ${num('quincena', 'Adelanto de quincena', 'Solo informativo: es parte del mismo sueldo, no se suma ni se resta.')}
+        <div class="fila2">
+          <label class="campo"><span>Día de la quincena</span><input data-cfg="diaQuincena" data-tipo="n" inputmode="numeric" value="${c.diaQuincena}"></label>
+          <label class="campo"><span>Día de pago</span><input data-cfg="diaPago" data-tipo="dia" inputmode="numeric" value="${c.diaPago || ''}" placeholder="Fin de mes"></label>
+        </div>
+        <button class="primario" data-act="guardar-ajustes">✓ Guardar</button>
+        <p class="nota">Los cambios se guardan solos mientras escribes.</p>
+      </section>
+      <button class="fila-aj" data-act="ver-sueldos"><span class="aj-ico">📋</span><div><b>Historial de sueldos</b><small>Lo que recibiste cada mes</small></div><i>›</i></button>`,
+      ahorro: () => `<section class="card">
+        <label class="campo switch"><span>Cuando termina una deuda, su cuota pasa al ahorro</span>
+          <input type="checkbox" data-cfg="sumarCuotas" ${c.sumarCuotas ? 'checked' : ''}></label>
+        <label class="campo"><span>Meses de cuentas que cubre un fondo de emergencia</span><input data-cfg="colchon" data-tipo="n" inputmode="numeric" value="${c.colchon}">
+          <small>Se usa para sugerir el objetivo de la meta «Fondo de emergencia».</small></label>
+        <label class="campo"><span>Mes en que empezaste a usar la app</span><input type="month" data-cfg="inicio" data-tipo="mes" value="${c.inicio}"></label>
+      </section>
+      <button class="fila-aj" data-act="ir" data-v="ahorro"><span class="aj-ico">🎯</span><div><b>Tus metas de ahorro</b><small>Crear, editar y aportar</small></div><i>›</i></button>
+      <button class="fila-aj" data-act="ir" data-v="plan"><span class="aj-ico">🧭</span><div><b>Mi plan</b><small>Diagnóstico 50/30/20 y próximos pasos</small></div><i>›</i></button>`,
+      categorias: () => `<section class="card">
+        <p class="nota izq">Este mes tienes ${P(libre)} para el día a día después de cuentas y ahorro.
+          ${r.totalTopes > libre ? '<b class="rojo">Tus topes suman más que eso: bájalos.</b>' : `Quedan ${P(libre - r.totalTopes)} sin asignar.`}</p>
+        ${S.categorias.map(k => `<button class="fila-cuenta" data-act="editar-cat" data-id="${k.id}">
+          <span class="emo">${esc(k.emoji)}</span><div><b>${esc(k.nombre)}</b></div>
+          <span class="monto">${k.tope ? P(k.tope) : '<small>sin tope</small>'}</span></button>`).join('')}
+        <button class="link" data-act="nueva-cat">+ Nueva categoría</button>
+        <button class="link" data-act="repartir">Repartir topes automáticamente</button>
+      </section>`,
+      rapidos: () => `<section class="card">
+        ${S.favoritos.map((f, i) => { const k = catDe(f.cat); return `<div class="fila-cuenta"><span class="emo">${esc(k ? k.emoji : '•')}</span>
+          <div><b>${esc(f.desc)}</b><small>${esc(k ? k.nombre : '')} · ${esc(f.medio || '')}</small></div><span class="monto">${P(f.monto)}</span>
+          ${i ? `<button class="btn-chico gris" data-act="subir-fav" data-id="${f.id}" aria-label="Subir">↑</button>` : ''}
+          <button class="btn-chico gris" data-act="borrar-fav" data-id="${f.id}" aria-label="Quitar">✕</button></div>`; }).join('')
+          || '<div class="vacio-guia"><span>⭐</span><p>Aún no tienes. Al anotar un gasto que repites seguido (almuerzo, Bip!, café), marca «⭐ Guardarlo como gasto rápido».</p></div>'}
+        <p class="nota izq">Aparecen en el Inicio y al tocar + : un toque y quedan anotados con la fecha de hoy.</p>
+      </section>`,
+      inicio: () => `<section class="card">
+        <p class="nota izq">Elige qué ves siempre en el Inicio. Lo demás queda en «Ver más del mes».</p>
+        ${SECCIONES_INICIO.map(([k, tit, det]) => `<label class="campo switch"><span>${tit}<small class="det">${det}</small></span>
+          <input type="checkbox" data-act-cambio="seccion" data-k="${k}" ${seccionesVisibles().includes(k) ? 'checked' : ''}></label>`).join('')}
+        <button class="link" data-act="secciones-base">Volver a lo recomendado</button>
+      </section>`,
+      privacidad: () => tarjetaPrivacidad(),
+      respaldo: () => `<section class="card">
+        <p class="nota izq">Tus datos viven solo en este teléfono. Si borras la app o cambias de iPhone, se pierden: guarda un respaldo en iCloud Drive u OneDrive cada tanto.
+          <br><b>${u ? 'Último respaldo: ' + u.toLocaleDateString('es-CL') : 'Todavía no guardas ninguno.'}</b></p>
+        <button class="primario" data-act="respaldar">💾 Guardar respaldo</button>
+        <button class="secundario" data-act="importar">Restaurar un respaldo</button>
+        <button class="secundario" data-act="csv">Exportar gastos para Excel (CSV)</button>
+        <input type="file" id="archivo" accept=".json,application/json" hidden>
+      </section>
+      <section class="card"><button class="peligro" data-act="borrar-todo">Borrar todos los datos</button></section>`,
+      avanzado: () => `<button class="fila-aj" data-act="asistente"><span class="aj-ico">🧙</span><div><b>Asistente paso a paso</b><small>Configurar todo de nuevo sin perder tus datos</small></div><i>›</i></button>
+        ${tarjetaApplePay()}
+        <section class="card"><button class="secundario" data-act="buscar-actualizacion">🔄 Buscar actualización</button>
+          <p class="nota">Versión ${VERSION_APP} · ${plural(S.movs.length, 'gasto')} anotados</p></section>`
+    };
+    if (secAj && grupos[secAj]) return grupos[secAj]();
+    return `<div class="aj-lista">${GRUPOS_AJ.map(([k, ico, tit]) => `<button class="fila-aj" data-act="ir-aj" data-sec="${k}">
+        <span class="aj-ico">${ico}</span><div><b>${tit}</b><small class="${k === 'respaldo' && !u ? 'pend' : ''}">${esc(resumen[k])}</small></div><i>›</i></button>`).join('')}</div>
+      <p class="nota">Versión ${VERSION_APP}</p>`;
   }
 
   // ================================================================ hojas (formularios)
@@ -1756,6 +1831,12 @@
     mes: b => { mesSel = C.sumarMeses(mesSel, Number(b.dataset.d)); render(); },
     'mes-hoy': () => { mesSel = C.mesActual(); render(); },
     nuevo: () => hojaGasto(),
+    'ir-aj': b => { cerrarHoja(); irA('ajustes', b.dataset.sec || ''); },
+    'aj-volver': () => { secAj = ''; render(); window.scrollTo(0, 0); },
+    'ver-mas': () => { verMas = !verMas; render(); },
+    'ocultar-guia': () => cambiar(() => { S.config.guiaOculta = true; }, { msg: 'Guía oculta. Tus pasos siguen en Ajustes → Avanzado → Asistente.' }),
+    'enfocar-anotar': () => { if (vista !== 'inicio' || mesSel !== C.mesActual()) { mesSel = C.mesActual(); irA('inicio'); } const i = $('#f-rapido [name=frase]'); if (i) { i.scrollIntoView({ block: 'center' }); i.focus(); } else hojaGasto(); },
+    'secciones-base': () => cambiar(() => { delete S.config.seccionesInicio; }, { msg: 'Inicio como lo recomendado ✓' }),
     'anotar-ayer': b => hojaGasto(null, { fecha: b.dataset.f }),
     'sin-gastos-ayer': () => { cerrarHoja(); toast('¡Bien! Un día sin gastos ⭐'); },
     'editar-mov': b => hojaGasto(S.movs.find(m => m.id === b.dataset.id)),
@@ -1834,7 +1915,7 @@
     },
     'quitar-reto': b => { S.retos = S.retos.filter(r => r.semana !== b.dataset.l); guardar(); render(); hojaRevision(b.dataset.l); },
     'ir-ahorro': () => { cerrarHoja(); irA('ahorro'); },
-    'ir-ajustes': () => { cerrarHoja(); irA('ajustes'); },
+    'ir-ajustes': () => { cerrarHoja(); irA('ajustes', 'categorias'); },
     'pct-aporte': b => { const f = $('#' + b.dataset.f); if (f) { f.elements.aporte.value = PV(Number(b.dataset.m)); f.elements.aporte.focus(); } },
     'editar-aporte': b => hojaAporte({ aporte: S.aportes.find(a => a.id === b.dataset.id) }),
     'borrar-aporte': b => { cerrarHoja(); cambiar(() => { S.aportes = S.aportes.filter(a => a.id !== b.dataset.id); }, { conDeshacer: true, msg: 'Movimiento eliminado' }); },
@@ -1869,7 +1950,7 @@
     'sync-buzon': () => sincronizarBuzon(true),
     'desconectar-buzon': () => { if (confirm('¿Desconectar el buzón? La llave se borra de este teléfono (en GitHub sigue existiendo hasta que la borres allá).')) { localStorage.removeItem(CLAVE_BUZON); render(); toast('Buzón desconectado'); } },
     'ver-revisar': () => { const m = S.movs.find(x => x.revisar); if (m) { mesSel = C.mesDe(m.fecha); hojaGasto(m); } },
-    'guia-ap': () => { irA('ajustes'); setTimeout(() => { const s = $('#sec-applepay'); if (s) s.scrollIntoView({ behavior: 'smooth' }); }, 60); },
+    'guia-ap': () => { irA('ajustes', 'avanzado'); setTimeout(() => { const s = $('#sec-applepay'); if (s) s.scrollIntoView({ behavior: 'smooth' }); }, 60); },
     ocultar: () => { oculto = !oculto; localStorage.setItem('gastos-app.v1.oculto', oculto ? '1' : '0'); render(); toast(oculto ? 'Montos ocultos 🙈' : 'Montos visibles 👁️'); },
     pin: b => teclaPin(b.dataset.d),
     'pin-borrar': () => { pinTecleado = pinTecleado.slice(0, -1); pintarPuntos(); },
@@ -1976,6 +2057,12 @@
     if (t.dataset.actCambio) {
       const a = t.dataset.actCambio, bl = leerBloqueo();
       if (a === 'ocultar') acciones.ocultar();
+      if (a === 'seccion') {
+        const k = t.dataset.k, vis = seccionesVisibles().filter(x => x !== k);
+        if (t.checked) vis.push(k);
+        S.config.seccionesInicio = SECCIONES_INICIO.map(x => x[0]).filter(x => vis.includes(x));
+        guardar(); toast(t.checked ? 'Se verá siempre en el Inicio' : 'Pasa a «Ver más del mes»');
+      }
       if (a === 'bloqueo') { if (t.checked) { t.checked = false; hojaPin(); } else if (confirm('¿Quitar el PIN de la app?')) { localStorage.removeItem(CLAVE_BLOQ); render(); toast('PIN quitado'); } else t.checked = true; }
       if (a === 'faceid' && bl) { if (t.checked) { t.checked = false; activarFaceId(); } else { bl.cred = null; localStorage.setItem(CLAVE_BLOQ, JSON.stringify(bl)); toast('Face ID desactivado'); } }
       if (a === 'minutos' && bl) { bl.minutos = Number(t.value); localStorage.setItem(CLAVE_BLOQ, JSON.stringify(bl)); toast('Guardado'); }
@@ -2036,6 +2123,7 @@
       if (bl || oculto) document.body.classList.add('velo');     // que no se vea en el selector de apps
       return;
     }
+    if (ocultaDesde && Date.now() - ocultaDesde > 30 * 60000) { mesSel = C.mesActual(); verMas = false; }
     if (bl && S && !bloqueado && Date.now() - ocultaDesde >= (bl.minutos || 0) * 60000) return bloquear();
     if (!bloqueado) document.body.classList.remove('velo');
     // al volver a la app otro día, que el mes y "hoy" se pongan al día
