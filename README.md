@@ -20,6 +20,10 @@ iniciales van aparte, en un archivo `.json` en OneDrive, y se cargan una vez des
 | Seguimiento (al abrir) | Uno por vez, y cada uno sale una sola vez: **cierre de mes** (resumen y sobrante al ahorro) → **revisión semanal** (cómo te fue la semana y un reto para la nueva) → **día de pago** (aparta el ahorro primero). Sin notificaciones: una PWA sin servidor no puede mandarlas |
 | Tu semana | Racha 🔥 de días cumpliendo el límite diario y el reto de la semana con su avance |
 | Mi plan | Proyección a 12 meses, reparto 50/30/20, dónde recortar (−20% en las categorías más altas) y pasos con botón para hacerlos |
+| Anotar rápido | Gastos favoritos de un toque (Inicio y +), sugerencias de lo que se repite, frase escrita o dictada con el micrófono del teclado («5 lucas almuerzo») y autocompletado de descripciones. *No hay atajo de Siri: en iOS un atajo abre Safari, que guarda sus datos aparte de la app instalada* |
+| Buscar | Gastos → 🔍 Buscar: texto (descripción, nota y categoría), rango de fechas, categoría, medio de pago y montos; total, promedio y por mes |
+| Mis sueldos | Registro del sueldo de cada mes (pago, adelanto, fechas, bruto y descuentos opcionales) e historial; el registro reemplaza al sueldo base en ese mes |
+| Privacidad | 👁️ ocultar montos; PIN con Face ID opcional (WebAuthn). El candado es de la interfaz: los datos siguen sin cifrar en el teléfono. El PIN vive en `gastos-app.v1.bloqueo`, fuera del estado, así que no viaja en los respaldos |
 | Ajustes (⚙) | Sueldo, quincena, categorías y topes, respaldo, CSV para Excel |
 
 **Disponible para el día a día = ingresos − cuentas fijas − cuotas − gastos adicionales − aportes a metas.**

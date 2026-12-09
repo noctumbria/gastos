@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Calc;
   const CLAVE = 'gastos-app.v1';          // la clave no cambia entre versiones de datos: normalizar() migra
-  const VERSION_APP = '2.2.0';
+  const VERSION_APP = '2.3.0';
 
   let S = null;                 // estado (ver Calc.estadoVacio)
   let vista = 'inicio';
@@ -17,7 +17,9 @@
   const $ = sel => document.querySelector(sel);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const P = C.fmtCLP;
+  let oculto = localStorage.getItem('gastos-app.v1.oculto') === '1';
+  const P = n => oculto ? '$ •••••' : C.fmtCLP(n);     // para mostrar
+  const PV = C.fmtCLP;                                    // para el valor de un campo (nunca se oculta)
   const catDe = id => S.categorias.find(c => c.id === id);
   const metaDe = id => S.metas.find(m => m.id === id);
   const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
@@ -119,6 +121,92 @@
   }
   function marcarPrincipal(id) { S.metas.forEach(m => { m.principal = m.id === id; }); }
 
+  // ================================================================ bloqueo con PIN / Face ID
+  // Es un candado de la interfaz: impide que alguien abra la app en tu teléfono, pero los datos
+  // siguen guardados sin cifrar en el almacenamiento de la app. Vive aparte del estado, así que
+  // no viaja en los respaldos (un respaldo restaurado en otro teléfono no queda bloqueado).
+  const CLAVE_BLOQ = CLAVE + '.bloqueo';
+  const leerBloqueo = () => { try { return JSON.parse(localStorage.getItem(CLAVE_BLOQ)) || null; } catch (e) { return null; } };
+  let bloqueado = false, ocultaDesde = 0, intentos = 0, esperarHasta = 0, pinTecleado = '';
+  const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+  const deB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  async function hashPin(pin, sal) {
+    const datos = new TextEncoder().encode(sal + ':' + pin);
+    if (window.crypto && crypto.subtle) return b64(await crypto.subtle.digest('SHA-256', datos));
+    let h = 0; for (const x of datos) h = (h * 31 + x) | 0; return 'h' + h;   // sin crypto.subtle (no debería pasar con https)
+  }
+  const faceIdDisponible = async () => !!(window.PublicKeyCredential && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable
+    && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().catch(() => false));
+
+  function bloquear() {
+    const bl = leerBloqueo();
+    if (!bl || !bl.pin) return;
+    bloqueado = true; pinTecleado = '';
+    cerrarHoja();
+    let c = $('#candado');
+    if (!c) { c = document.createElement('div'); c.id = 'candado'; document.body.appendChild(c); }
+    const nombre = S && S.config.nombre ? ', ' + esc(nombreCorto()) : '';
+    c.innerHTML = `<div class="cand-caja">
+      <div class="logo">$</div>
+      <h2>Hola${nombre} 🔒</h2><p class="cand-msg">Ingresa tu PIN</p>
+      <div class="cand-puntos">${Array.from({ length: bl.largo }, () => '<i></i>').join('')}</div>
+      <div class="cand-teclado">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-act="pin" data-d="${n}">${n}</button>`).join('')}
+        ${bl.cred ? '<button data-act="faceid" class="cand-face" aria-label="Face ID">👤</button>' : '<span></span>'}
+        <button data-act="pin" data-d="0">0</button><button data-act="pin-borrar" aria-label="Borrar">⌫</button></div>
+      ${bl.cred ? '<button class="primario" data-act="faceid">Desbloquear con Face ID</button>' : ''}
+      <button class="link centro" data-act="olvide-pin">Olvidé mi PIN</button></div>`;
+    c.classList.add('ver');
+    document.body.classList.add('con-candado');
+  }
+  function desbloquear() {
+    bloqueado = false; intentos = 0; pinTecleado = '';
+    const c = $('#candado'); if (c) { c.classList.remove('ver'); c.innerHTML = ''; }
+    document.body.classList.remove('con-candado', 'velo');
+    render();
+    setTimeout(revisarSeguimiento, 300);
+  }
+  function pintarPuntos(error) {
+    const c = $('#candado'); if (!c) return;
+    c.querySelectorAll('.cand-puntos i').forEach((i, k) => i.classList.toggle('lleno', k < pinTecleado.length));
+    if (error) { c.querySelector('.cand-puntos').classList.add('mal'); setTimeout(() => { const x = c.querySelector('.cand-puntos'); if (x) x.classList.remove('mal'); }, 450); }
+  }
+  async function teclaPin(d) {
+    const bl = leerBloqueo(); if (!bl) return desbloquear();
+    if (Date.now() < esperarHasta) { $('#candado .cand-msg').textContent = `Espera ${Math.ceil((esperarHasta - Date.now()) / 1000)} s`; return; }
+    if (pinTecleado.length >= bl.largo) return;
+    pinTecleado += d; pintarPuntos();
+    if (pinTecleado.length < bl.largo) return;
+    if (await hashPin(pinTecleado, bl.sal) === bl.pin) return desbloquear();
+    intentos++; pinTecleado = ''; pintarPuntos(true);
+    try { navigator.vibrate && navigator.vibrate(120); } catch (e) { /* sin vibración */ }
+    const msg = $('#candado .cand-msg');
+    if (intentos >= 5) { esperarHasta = Date.now() + 30000; intentos = 0; msg.textContent = 'Demasiados intentos. Espera 30 segundos.'; }
+    else msg.textContent = 'PIN incorrecto';
+  }
+  async function usarFaceId() {
+    const bl = leerBloqueo(); if (!bl || !bl.cred) return;
+    try {
+      await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)),
+        allowCredentials: [{ type: 'public-key', id: deB64(bl.cred) }], userVerification: 'required', timeout: 60000 } });
+      desbloquear();
+    } catch (e) { const m = $('#candado .cand-msg'); if (m) m.textContent = 'No se pudo con Face ID. Usa tu PIN.'; }
+  }
+  async function activarFaceId() {
+    const bl = leerBloqueo(); if (!bl) return toast('Primero crea un PIN');
+    try {
+      const cred = await navigator.credentials.create({ publicKey: {
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        rp: { name: 'Gastos', id: location.hostname },
+        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'gastos', displayName: (S && S.config.nombre) || 'Gastos' },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+        authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' },
+        timeout: 60000 } });
+      bl.cred = b64(cred.rawId);
+      localStorage.setItem(CLAVE_BLOQ, JSON.stringify(bl));
+      toast('Face ID activado ✓'); render();
+    } catch (e) { toast('No se pudo activar Face ID' + (e && e.name === 'NotAllowedError' ? ' (cancelado)' : '')); }
+  }
+
   // ================================================================ utilidades de UI
   let toastTimer = null;
   function toast(msg, conBoton = false) {
@@ -146,7 +234,7 @@
   }
 
   const campoMonto = (name, valor, ph = '$0') =>
-    `<input class="in-monto" name="${name}" inputmode="numeric" autocomplete="off" placeholder="${ph}" value="${valor ? P(valor) : ''}">`;
+    `<input class="in-monto" name="${name}" inputmode="numeric" autocomplete="off" placeholder="${ph}" value="${valor ? PV(valor) : ''}">`;
   const leerMonto = (form, name) => C.parseMonto(form.elements[name].value);
   const leerDia = v => { const d = parseInt(v, 10); return d >= 1 && d <= 31 ? d : null; };
 
@@ -190,15 +278,16 @@
     }
     document.body.classList.remove('sin-barras');
     $('#cab').hidden = false; $('#tabs').hidden = false;
-    const conMes = vista !== 'ajustes' && vista !== 'plan';
+    const conMes = vista !== 'ajustes' && vista !== 'plan' && vista !== 'sueldos';
     $('#cab').innerHTML = conMes
-      ? `<button class="flecha" data-act="mes" data-d="-1" aria-label="Mes anterior">‹</button>
+      ? `<button class="btn-ojo" data-act="ocultar" aria-label="${oculto ? 'Mostrar montos' : 'Ocultar montos'}">${oculto ? '🙈' : '👁️'}</button>
+         <button class="flecha" data-act="mes" data-d="-1" aria-label="Mes anterior">‹</button>
          <button class="titulo-mes" data-act="mes-hoy">${esc(C.nombreMes(mesSel))}${mesSel === C.mesActual() ? '' : ' <small>volver a hoy</small>'}</button>
          <button class="flecha" data-act="mes" data-d="1" aria-label="Mes siguiente">›</button>
          <button class="engranaje" data-act="ir" data-v="ajustes" aria-label="Ajustes">${ico('ajustes')}</button>`
       : `<button class="flecha" data-act="ir" data-v="inicio" aria-label="Volver">‹</button>
-         <span class="titulo-mes">${vista === 'plan' ? 'Mi plan' : 'Ajustes'}</span><span class="flecha"></span><span class="engranaje"></span>`;
-    main.innerHTML = ({ inicio: vInicio, movs: vMovs, cuentas: vCuentas, ahorro: vAhorro, ajustes: vAjustes, plan: vPlan })[vista]();
+         <span class="titulo-mes">${({ plan: 'Mi plan', sueldos: 'Mis sueldos' })[vista] || 'Ajustes'}</span><span class="flecha"></span><span class="engranaje"></span>`;
+    main.innerHTML = ({ inicio: vInicio, movs: vMovs, cuentas: vCuentas, ahorro: vAhorro, ajustes: vAjustes, plan: vPlan, sueldos: vSueldos })[vista]();
     document.querySelectorAll('#tabs [data-v]').forEach(b => b.classList.toggle('activa', b.dataset.v === vista));
   }
 
@@ -418,13 +507,15 @@
 
     <div class="tiles">
       <button class="tile" data-act="ingresos"><span>Ingresos</span><b>${P(r.ingresos.total)}</b>
-        <small>${r.ingresos.extras ? '+ ' + P(r.ingresos.extras) + ' extra' : 'sueldo'}</small></button>
+        <small class="${r.ingresos.recibido ? 'ok' : ''}">${r.ingresos.recibido ? 'recibido ✓' : r.estado === 'actual' ? 'por recibir' : 'sueldo'}${r.ingresos.extras ? ' + extra' : ''}</small></button>
       <button class="tile" data-act="ir" data-v="cuentas"><span>Cuentas</span><b>${P(r.totalCuentas)}</b>
         <small class="${r.pendientes ? 'pend' : 'ok'}">${r.pendientes ? r.pendientes + ' por pagar' : (r.cuentas.length ? 'todo pagado ✓' : 'sin cuentas')}</small></button>
       <button class="tile" data-act="ir" data-v="ahorro"><span>Ahorro</span><b>${P(r.meta)}</b>
         <small class="${metaOk ? 'ok' : 'pend'}">${r.apartado == null ? 'por apartar' : metaOk ? 'apartado ✓' : 'llevas ' + P(r.apartado)}</small></button>
     </div>
     ${nota ? `<p class="nota">${nota}</p>` : ''}
+
+    ${r.estado === 'actual' && chipsRapidos('inicio') ? `<section class="card rapidos-card"><div class="card-cab"><h3>Anotar rápido</h3><span>un toque</span></div>${chipsRapidos('inicio')}</section>` : ''}
 
     ${r.estado === 'actual' ? tarjetaSemana() : ''}
 
@@ -493,6 +584,26 @@
     </section>`;
   }
 
+  function chipsRapidos(donde) {
+    const favs = S.favoritos.slice(0, donde === 'inicio' ? 6 : 12), sug = C.sugerirRapidos(S).slice(0, donde === 'inicio' ? Math.max(0, 4 - favs.length) : 4);
+    if (!favs.length && !sug.length) return '';
+    const chip = (x, tipo, i) => { const c = catDe(x.cat); return `<button type="button" class="chip rapido ${tipo}" data-act="rapido" data-tipo="${tipo}" data-i="${i}">
+      <span>${esc(c ? c.emoji : '•')}</span>${esc(x.desc)} <b>${P(x.monto)}</b></button>`; };
+    return `<div class="rapidos ${donde}">${donde === 'hoja' ? '<small>Un toque y queda anotado:</small>' : ''}
+      <div class="chips scroll">${favs.map((x, i) => chip(x, 'fav', i)).join('')}${sug.map((x, i) => chip(x, 'sug', i)).join('')}</div></div>`;
+  }
+  function anotarRapido(x) {
+    cerrarHoja();
+    deshacer = JSON.stringify(S);
+    cambiar(() => {
+      S.movs.push({ id: C.nuevoId(), creado: Date.now(), fecha: C.hoyISO(), cat: x.cat, desc: x.desc, monto: x.monto, medio: x.medio || 'Débito', nota: '' });
+      mesSel = C.mesActual();
+    });
+    const extra = mensajeGasto(x.monto);
+    toast(`${x.desc} ${P(x.monto)} ✓` + (extra.includes('·') ? ' · ' + extra.split('·')[1].trim() : ''), true);
+    try { navigator.vibrate && navigator.vibrate(12); } catch (e) { /* sin vibración */ }
+  }
+
   function filaMov(m) {
     const c = catDe(m.cat);
     return `<button class="fila-mov" data-act="editar-mov" data-id="${m.id}">
@@ -510,8 +621,9 @@
   }
 
   function vMovs() {
-    const seg = segmento('sub-gastos', subGastos, [['lista', 'Lista'], ['analisis', 'Análisis']]);
+    const seg = segmento('sub-gastos', subGastos, [['lista', 'Lista'], ['analisis', 'Análisis'], ['buscar', '🔍 Buscar']]);
     if (subGastos === 'analisis') return seg + vAnalisis();
+    if (subGastos === 'buscar') return seg + vBuscar();
     let movs = C.movsMes(S, mesSel);
     const usadas = S.categorias.filter(c => movs.some(m => m.cat === c.id));
     if (filtroCat && !usadas.some(c => c.id === filtroCat)) filtroCat = '';
@@ -531,6 +643,63 @@
       <div class="card-cab"><h3>${etiquetaDia(g.f)}</h3><span>${P(g.l.reduce((t, m) => t + m.monto, 0))}</span></div>
       ${g.l.map(filaMov).join('')}</section>`).join('')
       : `<p class="vacio grande">No hay gastos en ${mesMin(mesSel)}.<br>Toca <b>+</b> para anotar uno.</p>`}`;
+  }
+
+  const FB_VACIO = { q: '', rango: '12m', desde: '', hasta: '', cat: '', medio: '', min: 0, max: 0 };
+  let fb = Object.assign({}, FB_VACIO);
+  function fechasRango() {
+    const hoy = C.hoyISO(), m = C.mesActual();
+    switch (fb.rango) {
+      case 'mes': return [mesSel + '-01', mesSel + '-31'];
+      case '3m': return [C.sumarMeses(m, -2) + '-01', hoy];
+      case 'anio': return [m.slice(0, 4) + '-01-01', hoy];
+      case '12m': return [C.sumarMeses(m, -11) + '-01', hoy];
+      case 'custom': return [fb.desde || '', fb.hasta || ''];
+      default: return ['', ''];
+    }
+  }
+  function vBuscar() {
+    const rangos = [['mes', C.nombreMes(mesSel)], ['3m', 'Últimos 3 meses'], ['anio', 'Este año'], ['12m', 'Últimos 12 meses'], ['todo', 'Todo'], ['custom', 'Elegir fechas']];
+    return `<form id="f-buscar" class="card buscador" autocomplete="off">
+      <input name="q" type="search" placeholder="🔍 uber, almuerzo, farmacia…" value="${esc(fb.q)}" enterkeyhint="search">
+      <div class="fila2">
+        <select name="rango">${rangos.map(([k, l]) => `<option value="${k}" ${fb.rango === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <select name="cat"><option value="">Todas las categorías</option>${S.categorias.map(c => `<option value="${c.id}" ${fb.cat === c.id ? 'selected' : ''}>${esc(c.emoji)} ${esc(c.nombre)}</option>`).join('')}</select>
+      </div>
+      <div class="fila2" id="rango-custom" ${fb.rango === 'custom' ? '' : 'hidden'}><input type="date" name="desde" value="${fb.desde}"><input type="date" name="hasta" value="${fb.hasta}"></div>
+      <div class="fila3">
+        <select name="medio"><option value="">Todo medio</option>${C.MEDIOS.map(x => `<option ${fb.medio === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
+        ${campoMonto('min', fb.min, 'Desde $')}${campoMonto('max', fb.max, 'Hasta $')}
+      </div>
+      <button type="button" class="link" data-act="limpiar-busqueda">Limpiar filtros</button>
+    </form>
+    <div id="res-busqueda">${resultadosBusqueda()}</div>`;
+  }
+  function actualizarBusqueda(f) {
+    fb = { q: f.elements.q.value, rango: f.elements.rango.value, desde: f.elements.desde.value, hasta: f.elements.hasta.value,
+      cat: f.elements.cat.value, medio: f.elements.medio.value, min: C.parseMonto(f.elements.min.value) || 0, max: C.parseMonto(f.elements.max.value) || 0 };
+    $('#rango-custom').hidden = fb.rango !== 'custom';
+    $('#res-busqueda').innerHTML = resultadosBusqueda();
+  }
+  function resultadosBusqueda() {
+    const [desde, hasta] = fechasRango();
+    const r = C.buscarMovs(S, Object.assign({}, fb, { desde, hasta }));
+    if (!r.n) return '<p class="vacio grande">No encontré gastos con esos filtros.</p>';
+    const anioHoy = C.hoyISO().slice(0, 4), max = r.porCat.length ? r.porCat[0].total : 1;
+    const grupos = [];
+    r.lista.slice(0, 150).forEach(m => { const g = grupos[grupos.length - 1]; if (g && g.f === m.fecha) g.l.push(m); else grupos.push({ f: m.fecha, l: [m] }); });
+    return `<section class="card">
+      <div class="stats">
+        <div><span>Total</span><b>${P(r.total)}</b><small>${plural(r.n, 'gasto')}</small></div>
+        <div><span>Promedio</span><b>${P(r.promedio)}</b><small>por gasto</small></div>
+        <div><span>Al mes</span><b>${P(r.porMes)}</b><small>${plural(r.meses, 'mes', 'meses')} con gastos</small></div>
+      </div>
+      ${r.porCat.length > 1 ? r.porCat.slice(0, 5).map(x => `<div class="fila-medio"><div class="cat-lin"><span>${esc(x.cat.emoji)} ${esc(x.cat.nombre)} <small>· ${x.n}</small></span><span>${P(x.total)}</span></div>
+        <div class="barra fina"><i style="width:${x.total / max * 100}%"></i></div></div>`).join('') : ''}
+    </section>
+    ${grupos.map(g => `<section class="card"><div class="card-cab"><h3>${etiquetaDia(g.f)}${g.f.slice(0, 4) !== anioHoy ? ' ' + g.f.slice(0, 4) : ''}</h3><span>${P(g.l.reduce((t, m) => t + m.monto, 0))}</span></div>
+      ${g.l.map(filaMov).join('')}</section>`).join('')}
+    ${r.n > 150 ? `<p class="nota">Se muestran los 150 más recientes de ${r.n}.</p>` : ''}`;
   }
 
   function vAnalisis() {
@@ -708,6 +877,30 @@
     </section>`;
   }
 
+  function vSueldos() {
+    const h = C.historialSueldos(S, C.mesActual());
+    const actual = C.ingresosMes(S, C.mesActual());
+    return `<section class="hero verde">
+      <div class="hero-lbl">Sueldos recibidos en ${h.anio}</div>
+      <div class="hero-monto">${P(h.totalAnio)}</div>
+      <div class="hero-sub">${h.mesesAnio ? `en ${plural(h.mesesAnio, 'mes', 'meses')} · promedio ${P(Math.round(h.totalAnio / h.mesesAnio))} (con ingresos extra)` : 'Registra tu sueldo cada vez que te paguen para tener tu historial.'}</div>
+      ${actual.recibido ? '' : `<button class="primario claro" data-act="registrar-sueldo" data-m="${C.mesActual()}">💰 Registrar sueldo de ${mesMin(C.mesActual())}</button>`}
+    </section>
+    <section class="card">
+      <div class="card-cab"><h3>Mes a mes</h3><span>toca para ver o editar</span></div>
+      ${h.filas.map(f => {
+        const r = f.registro || {};
+        const det = [r.fecha ? 'pagado el ' + fechaCorta(r.fecha) : 'por recibir', r.quincena ? 'adelanto ' + P(r.quincena.monto) : '', r.bruto ? 'bruto ' + P(r.bruto) : '', r.descuentos ? 'descuentos ' + P(r.descuentos) : ''].filter(Boolean).join(' · ');
+        return `<button class="fila-cuenta ${f.recibido ? 'pagada' : ''}" data-act="registrar-sueldo" data-m="${f.mes}">
+          <span class="check">${f.recibido ? '✓' : ''}</span>
+          <div><b>${C.nombreMes(f.mes)}</b><small>${det}${r.nota ? ' · ' + esc(r.nota) : ''}</small></div>
+          <span class="monto">${f.recibido ? P(f.liquido) : `<small>esperado</small>${P(f.liquido)}`}
+            ${f.dif ? `<small class="${f.dif > 0 ? 'ok' : 'rojo'}">${f.dif > 0 ? '▲' : '▼'} ${P(Math.abs(f.dif))}</small>` : ''}</span></button>`;
+      }).join('')}
+    </section>
+    <p class="nota">El sueldo registrado de un mes reemplaza al sueldo base de Ajustes en los cálculos de ese mes.</p>`;
+  }
+
   function vPlan() {
     const d = C.diagnostico(S), rr = C.rachaRetos(S), n = C.racha(S);
     const fila = (lbl, p, rec, mayor, monto, ayuda) => {
@@ -759,16 +952,33 @@
     </section>`;
   }
 
+  function tarjetaPrivacidad() {
+    const bl = leerBloqueo();
+    const fid = window.PublicKeyCredential ? '' : 'disabled';
+    return `<section class="card">
+      <div class="card-cab"><h3>Privacidad</h3></div>
+      <label class="campo switch"><span>Ocultar los montos <small>(también con el 👁️ de arriba)</small></span><input type="checkbox" data-act-cambio="ocultar" ${oculto ? 'checked' : ''}></label>
+      <label class="campo switch"><span>Pedir PIN al abrir la app</span><input type="checkbox" data-act-cambio="bloqueo" ${bl ? 'checked' : ''}></label>
+      ${bl ? `
+        <label class="campo switch"><span>Desbloquear con Face ID</span><input type="checkbox" data-act-cambio="faceid" ${bl.cred ? 'checked' : ''} ${fid}></label>
+        <label class="campo"><span>Volver a pedirlo si la app estuvo cerrada más de</span>
+          <select data-act-cambio="minutos">${[[0, 'nada (siempre)'], [1, '1 minuto'], [5, '5 minutos'], [15, '15 minutos'], [60, '1 hora']].map(([m, l]) => `<option value="${m}" ${bl.minutos === m ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <button class="link" data-act="cambiar-pin">Cambiar el PIN</button>` : ''}
+      <p class="nota izq">El PIN impide que alguien abra la app en tu teléfono. Al salir de la app, su contenido se tapa para que no se vea en el selector de apps.</p>
+    </section>`;
+  }
+
   function vAjustes() {
     const c = S.config;
     const r = C.resumenMes(S, C.mesActual());
     const libre = r.disponible;
     const u = c.ultimoRespaldo ? new Date(c.ultimoRespaldo) : null;
     const num = (k, lbl, ayuda = '') => `<label class="campo"><span>${lbl}</span>
-      <input class="in-monto" data-cfg="${k}" inputmode="numeric" value="${P(c[k])}">${ayuda ? `<small>${ayuda}</small>` : ''}</label>`;
+      <input class="in-monto" data-cfg="${k}" inputmode="numeric" value="${PV(c[k])}">${ayuda ? `<small>${ayuda}</small>` : ''}</label>`;
     return `<button class="primario" data-act="asistente">Asistente: configurar todo paso a paso</button>
     <section class="card">
       <div class="card-cab"><h3>Tú</h3></div>
+      <button class="link" data-act="ver-sueldos">📋 Historial de sueldos</button>
       <label class="campo"><span>Tu nombre</span><input data-cfg="nombre" data-tipo="txt" value="${esc(c.nombre)}" placeholder="Tu nombre" autocomplete="name"></label>
       ${num('sueldo', 'Sueldo líquido mensual', 'Se usa en todos los meses; un mes distinto se cambia tocando «Ingresos» en el Inicio.')}
       ${num('quincena', 'Adelanto de quincena', 'Solo informativo: es parte del mismo sueldo, no se suma ni se resta.')}
@@ -799,6 +1009,16 @@
     </section>
 
     <section class="card">
+      <div class="card-cab"><h3>Gastos rápidos ⭐</h3><span>${S.favoritos.length}</span></div>
+      ${S.favoritos.map((f, i) => { const c = catDe(f.cat); return `<div class="fila-cuenta"><span class="emo">${esc(c ? c.emoji : '•')}</span>
+        <div><b>${esc(f.desc)}</b><small>${esc(c ? c.nombre : '')} · ${esc(f.medio || '')}</small></div><span class="monto">${P(f.monto)}</span>
+        ${i ? `<button class="btn-chico gris" data-act="subir-fav" data-id="${f.id}" aria-label="Subir">↑</button>` : ''}
+        <button class="btn-chico gris" data-act="borrar-fav" data-id="${f.id}" aria-label="Quitar">✕</button></div>`; }).join('')
+        || '<p class="vacio">Aún no tienes. Al anotar un gasto, marca «⭐ Guardarlo como gasto rápido».</p>'}
+      <p class="nota izq">Aparecen en el Inicio y al tocar + : un toque y quedan anotados con la fecha de hoy.</p>
+    </section>
+    ${tarjetaPrivacidad()}
+    <section class="card">
       <div class="card-cab"><h3>Respaldo</h3></div>
       <p class="nota izq">Tus datos viven solo en este teléfono. Si borras la app o cambias de iPhone, se pierden: guarda un respaldo en OneDrive o Archivos cada tanto.
         <br><b>${u ? 'Último respaldo: ' + u.toLocaleDateString('es-CL') : 'Todavía no guardas ninguno.'}</b></p>
@@ -818,19 +1038,25 @@
   function hojaGasto(m) {
     const nuevo = !m;
     m = m || { fecha: fechaDefault(), cat: '', desc: '', monto: 0, medio: localStorage.getItem(CLAVE + '.medio') || 'Débito', nota: '' };
-    abrirHoja(nuevo ? 'Nuevo gasto' : 'Editar gasto', `<form id="f-gasto" data-id="${m.id || ''}">
+    const descs = [...new Set(S.movs.slice().sort((a, b) => b.fecha.localeCompare(a.fecha)).map(x => x.desc).filter(Boolean))].slice(0, 200);
+    const esFav = !nuevo && S.favoritos.some(f => C.normal(f.desc) === C.normal(m.desc) && f.cat === m.cat && f.monto === m.monto);
+    abrirHoja(nuevo ? 'Nuevo gasto' : 'Editar gasto', `${nuevo ? chipsRapidos('hoja') : ''}<form id="f-gasto" data-id="${m.id || ''}">
+      ${nuevo ? `<label class="frase"><span>✨</span><input name="frase" placeholder="Escribe o dicta: «5 lucas almuerzo»" autocomplete="off" enterkeyhint="done"></label>` : ''}
       <div class="monto-grande">${campoMonto('monto', m.monto)}</div>
       <div class="chips grilla">${S.categorias.map(c => `<button type="button" class="chip ${m.cat === c.id ? 'sel' : ''}" data-act="elegir" data-campo="cat" data-id="${c.id}">
         <span>${esc(c.emoji)}</span>${esc(c.nombre)}</button>`).join('')}</div>
       <input type="hidden" name="cat" value="${m.cat}">
-      <input name="desc" placeholder="¿En qué? (opcional)" value="${esc(m.desc)}" autocomplete="off" enterkeyhint="done">
+      <input name="desc" placeholder="¿En qué? (opcional)" value="${esc(m.desc)}" autocomplete="off" enterkeyhint="done" list="descs-prev">
+      <datalist id="descs-prev">${descs.map(d => `<option value="${esc(d)}">`).join('')}</datalist>
       <div class="fila2">
         <input type="date" name="fecha" value="${m.fecha}">
         <select name="medio">${C.MEDIOS.map(x => `<option ${x === m.medio ? 'selected' : ''}>${x}</option>`).join('')}</select>
       </div>
       <input name="nota" placeholder="Nota (opcional)" value="${esc(m.nota || '')}" autocomplete="off">
+      ${nuevo ? '<label class="campo switch chico"><span>⭐ Guardarlo como gasto rápido</span><input type="checkbox" name="fav"></label>' : ''}
       <button class="primario">${nuevo ? 'Guardar gasto' : 'Guardar cambios'}</button>
       ${nuevo ? '' : `<button type="button" class="secundario" data-act="duplicar-mov" data-id="${m.id}">Anotar otro igual hoy</button>
+        ${esFav ? '' : `<button type="button" class="secundario" data-act="fav-de-mov" data-id="${m.id}">⭐ Agregar a gastos rápidos</button>`}
         <button type="button" class="peligro" data-act="borrar-mov" data-id="${m.id}">Eliminar gasto</button>`}
     </form>`, nuevo ? '[name=monto]' : null);
   }
@@ -904,13 +1130,33 @@
   }
 
   function hojaIngresos() {
-    const ing = C.ingresosMes(S, mesSel);
-    abrirHoja('Ingresos de ' + mesMin(mesSel), `<form id="f-ingresos">
-      <label class="campo"><span>Sueldo líquido de este mes</span>${campoMonto('sueldo', ing.sueldo)}
-        <small>Cambiarlo aquí afecta solo a ${mesMin(mesSel)}. El de todos los meses está en Ajustes.</small></label>
-      <button class="primario">Guardar sueldo</button>
+    const ing = C.ingresosMes(S, mesSel), r = ing.registro || {}, q = r.quincena || {};
+    const conQ = S.config.quincena > 0 || q.monto > 0;
+    const qMonto = q.monto != null ? q.monto : S.config.quincena;
+    const pago = r.pago != null ? r.pago : (r.liquido != null ? r.liquido - (q.monto || 0) : ing.sueldo - (conQ ? qMonto : 0));
+    const fechaDef = mesSel === C.mesActual() ? C.hoyISO() : `${mesSel}-${String(C.diasDelMes(mesSel)).padStart(2, '0')}`;
+    abrirHoja('Sueldo de ' + mesMin(mesSel), `<form id="f-sueldo">
+      <div class="aviso-meta ${ing.recibido ? 'ok' : ''}">${ing.recibido ? `✓ Recibido el ${fechaCorta(r.fecha)} · ${P(r.liquido)}` : `Por recibir · esperado ${P(S.config.sueldo)}`}</div>
+      <div class="fila2">
+        <label class="campo"><span>${conQ ? 'Pago de fin de mes' : 'Sueldo líquido recibido'}</span>${campoMonto('pago', pago)}</label>
+        <label class="campo"><span>Fecha del pago</span><input type="date" name="fecha" value="${r.fecha || fechaDef}"></label>
+      </div>
+      ${conQ ? `<div class="fila2">
+        <label class="campo"><span>Adelanto de quincena</span>${campoMonto('qmonto', qMonto)}</label>
+        <label class="campo"><span>Fecha del adelanto</span><input type="date" name="qfecha" value="${q.fecha || (mesSel + '-' + String(S.config.diaQuincena).padStart(2, '0'))}"></label>
+      </div>` : ''}
+      <div class="rep-lin total"><span>Sueldo líquido del mes</span><b id="total-sueldo">${P(pago + (conQ ? qMonto : 0))}</b></div>
+      <details class="detalle" ${r.bruto ? 'open' : ''}><summary>Detalle de la liquidación (opcional)</summary>
+        <div class="fila2"><label class="campo"><span>Sueldo bruto</span>${campoMonto('bruto', r.bruto)}</label><label class="campo"><span>AFP</span>${campoMonto('afp', r.afp)}</label></div>
+        <div class="fila2"><label class="campo"><span>Salud</span>${campoMonto('salud', r.salud)}</label><label class="campo"><span>Impuesto</span>${campoMonto('impuesto', r.impuesto)}</label></div>
+        <div class="fila2"><label class="campo"><span>Seguro de cesantía</span>${campoMonto('cesantia', r.cesantia)}</label><label class="campo"><span>Otros descuentos</span>${campoMonto('otros', r.otros)}</label></div>
+      </details>
+      <input name="nota" placeholder="Nota (ej.: incluye bono de fiestas patrias)" value="${esc(r.nota || '')}" autocomplete="off">
+      <button class="primario">${ing.recibido ? 'Guardar cambios' : '💰 Registrar sueldo recibido'}</button>
+      ${ing.registro ? `<button type="button" class="link centro" data-act="borrar-sueldo">Borrar el registro de ${mesMin(mesSel)}</button>` : ''}
     </form>
-    <h3 class="sub">Ingresos extra</h3>
+    <button class="secundario" data-act="ver-sueldos">📋 Historial de sueldos</button>
+    <h3 class="sub">Ingresos extra de ${mesMin(mesSel)}</h3>
     ${ing.lista.map(x => `<div class="fila-cuenta"><div><b>${esc(x.concepto)}</b><small>${fechaCorta(x.fecha)}</small></div>
       <span class="monto">${P(x.monto)}</span><button class="btn-chico gris" data-act="borrar-extra" data-id="${x.id}" aria-label="Eliminar">✕</button></div>`).join('') || '<p class="vacio">Ninguno este mes.</p>'}
     <form id="f-extra" class="caja">
@@ -1021,12 +1267,21 @@
 
   /** Al abrir la app: muestra un chequeo pendiente (uno a la vez) y lo marca como visto. */
   function revisarSeguimiento() {
-    if (!S || !S.config.configurado || vista === 'asistente' || $('#hoja').classList.contains('ver')) return;
+    if (bloqueado || !S || !S.config.configurado || vista === 'asistente' || $('#hoja').classList.contains('ver')) return;
     const p = C.chequeoPendiente(S);
     if (!p) return;
     if (p.tipo === 'cierre') { S.seguimiento.cierre = p.mes; guardar(); hojaCierre(p.mes); }
     else if (p.tipo === 'semana') { S.seguimiento.revision = p.lunes; guardar(); hojaRevision(p.lunes); }
     else if (p.tipo === 'pago') { S.seguimiento.avisoPago = p.mes; guardar(); hojaPago(p.falta); }
+  }
+
+  function hojaPin() {
+    abrirHoja('PIN de la app', `<form id="f-pin">
+      <p class="nota izq">Elige un PIN de 4 a 6 números. Lo pedirá la app al abrirla.<br><b>Si lo olvidas, solo podrás entrar con Face ID</b> (si lo activas) o borrando los datos de la app, así que guarda un respaldo antes.</p>
+      <label class="campo"><span>PIN nuevo</span><input name="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password"></label>
+      <label class="campo"><span>Repítelo</span><input name="pin2" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password"></label>
+      <button class="primario">Guardar PIN</button>
+    </form>`, '[name=pin]');
   }
 
   function hojaCategoria(c) {
@@ -1054,6 +1309,18 @@
         cambiar(() => { S.config.nombre = n; }, { msg: `¡Un gusto, ${n.split(/\s+/)[0]}! 😊` });
         break;
       }
+      case 'f-pin': {
+        const pin = v('pin'), pin2 = v('pin2');
+        if (!/^\d{4,6}$/.test(pin)) return toast('El PIN debe tener de 4 a 6 números');
+        if (pin !== pin2) return toast('Los PIN no coinciden');
+        const sal = b64(crypto.getRandomValues(new Uint8Array(12)));
+        const prev = leerBloqueo() || {};
+        hashPin(pin, sal).then(h => {
+          localStorage.setItem(CLAVE_BLOQ, JSON.stringify({ pin: h, sal, largo: pin.length, cred: prev.cred || null, minutos: prev.minutos != null ? prev.minutos : 1 }));
+          cerrarHoja(); render(); toast('PIN guardado 🔒');
+        });
+        break;
+      }
       case 'f-gasto': {
         const monto = leerMonto(form, 'monto');
         if (!(monto > 0)) return toast('Escribe el monto');
@@ -1061,6 +1328,8 @@
         if (!v('fecha')) return toast('Falta la fecha');
         const datos = { fecha: v('fecha'), cat: v('cat'), desc: v('desc'), monto, medio: v('medio'), nota: v('nota') };
         localStorage.setItem(CLAVE + '.medio', datos.medio);
+        if (!id && form.elements.fav && form.elements.fav.checked)
+          S.favoritos.push({ id: C.nuevoId(), desc: datos.desc || catDe(datos.cat).nombre, cat: datos.cat, monto, medio: datos.medio });
         cerrarHoja();
         cambiar(() => {
           if (id) Object.assign(S.movs.find(m => m.id === id), datos);
@@ -1130,6 +1399,24 @@
           else for (let i = 0; i <= (rep ? 2 : 0); i++)
             S.adicionales.push(Object.assign({ id: C.nuevoId() }, datos, { mes: C.sumarMeses(datos.mes, i * 12) }));
         }, { msg: id ? 'Gasto adicional actualizado' : 'Gasto adicional agregado' });
+        break;
+      }
+      case 'f-sueldo': {
+        const pago = leerMonto(form, 'pago'), qm = form.elements.qmonto ? (leerMonto(form, 'qmonto') || 0) : 0;
+        if (!(pago > 0)) return toast('Escribe cuánto te llegó');
+        const n = k => Math.max(0, leerMonto(form, k) || 0);
+        const d = { afp: n('afp'), salud: n('salud'), impuesto: n('impuesto'), cesantia: n('cesantia'), otros: n('otros') };
+        const reg = Object.assign({ liquido: pago + qm, pago, fecha: v('fecha') || C.hoyISO(),
+          quincena: qm ? { monto: qm, fecha: v('qfecha') || null } : null, bruto: n('bruto'), nota: v('nota') }, d,
+          { descuentos: Object.values(d).reduce((a, b) => a + b, 0) });
+        const mes = mesSel, eraNuevo = !(S.sueldos[mes] && S.sueldos[mes].fecha);
+        cerrarHoja();
+        cambiar(() => { S.sueldos[mes] = reg; if (S.ingresos[mes]) delete S.ingresos[mes].sueldo; },
+          { msg: eraNuevo ? conNombre('¡Sueldo registrado', ', ') + '! 💰' : 'Registro de sueldo actualizado' });
+        if (eraNuevo && mes === C.mesActual()) {
+          const r = C.resumenMes(S, mes), falta = r.meta - (r.apartado || 0);
+          if (falta > 0) setTimeout(() => hojaPago(falta), 400);           // págate primero, justo ahora
+        }
         break;
       }
       case 'f-ingresos': {
@@ -1301,7 +1588,7 @@
       f.elements.nombre.value = b.dataset.n; f.elements.emoji.value = b.dataset.x;
       const sug = $('#sug-fondo');
       if (/emergencia/i.test(b.dataset.n) && sug && Number(sug.dataset.fondo) > 0) {
-        f.elements.objetivo.value = P(Number(sug.dataset.fondo));
+        f.elements.objetivo.value = PV(Number(sug.dataset.fondo));
         sug.textContent = `Sugerido: ${S.config.colchon} meses de tus cuentas fijas y cuotas.`;
       }
       f.elements.aporte.focus();
@@ -1322,7 +1609,7 @@
     'quitar-reto': b => { S.retos = S.retos.filter(r => r.semana !== b.dataset.l); guardar(); render(); hojaRevision(b.dataset.l); },
     'ir-ahorro': () => { cerrarHoja(); irA('ahorro'); },
     'ir-ajustes': () => { cerrarHoja(); irA('ajustes'); },
-    'pct-aporte': b => { const f = $('#' + b.dataset.f); if (f) { f.elements.aporte.value = P(Number(b.dataset.m)); f.elements.aporte.focus(); } },
+    'pct-aporte': b => { const f = $('#' + b.dataset.f); if (f) { f.elements.aporte.value = PV(Number(b.dataset.m)); f.elements.aporte.focus(); } },
     'editar-aporte': b => hojaAporte({ aporte: S.aportes.find(a => a.id === b.dataset.id) }),
     'borrar-aporte': b => { cerrarHoja(); cambiar(() => { S.aportes = S.aportes.filter(a => a.id !== b.dataset.id); }, { conDeshacer: true, msg: 'Movimiento eliminado' }); },
     'editar-cat': b => hojaCategoria(catDe(b.dataset.id)),
@@ -1332,6 +1619,38 @@
       cambiar(() => { S.categorias = S.categorias.filter(c => c.id !== b.dataset.id); }, { conDeshacer: true, msg: 'Categoría eliminada' });
     },
     repartir: () => cambiar(repartirTopes, { conDeshacer: true, msg: 'Topes repartidos según lo disponible' }),
+    'ver-sueldos': () => { cerrarHoja(); irA('sueldos'); },
+    'registrar-sueldo': b => { mesSel = b.dataset.m || C.mesActual(); hojaIngresos(); },
+    'borrar-sueldo': () => { cerrarHoja(); cambiar(() => { delete S.sueldos[mesSel]; }, { conDeshacer: true, msg: 'Registro de sueldo borrado' }); },
+    'limpiar-busqueda': () => { fb = Object.assign({}, FB_VACIO); render(); },
+    rapido: b => {
+      const lista = b.dataset.tipo === 'fav' ? S.favoritos : C.sugerirRapidos(S);
+      const x = lista[Number(b.dataset.i)]; if (x) anotarRapido(x);
+    },
+    'fav-de-mov': b => {
+      const m = S.movs.find(x => x.id === b.dataset.id);
+      cerrarHoja();
+      cambiar(() => S.favoritos.push({ id: C.nuevoId(), desc: m.desc || catDe(m.cat).nombre, cat: m.cat, monto: m.monto, medio: m.medio }), { msg: '⭐ Agregado a gastos rápidos' });
+    },
+    'borrar-fav': b => cambiar(() => { S.favoritos = S.favoritos.filter(f => f.id !== b.dataset.id); }, { conDeshacer: true, msg: 'Quitado de gastos rápidos' }),
+    'subir-fav': b => cambiar(() => {
+      const i = S.favoritos.findIndex(f => f.id === b.dataset.id);
+      if (i > 0) S.favoritos.splice(i - 1, 0, S.favoritos.splice(i, 1)[0]);
+    }),
+    ocultar: () => { oculto = !oculto; localStorage.setItem('gastos-app.v1.oculto', oculto ? '1' : '0'); render(); toast(oculto ? 'Montos ocultos 🙈' : 'Montos visibles 👁️'); },
+    pin: b => teclaPin(b.dataset.d),
+    'pin-borrar': () => { pinTecleado = pinTecleado.slice(0, -1); pintarPuntos(); },
+    faceid: () => usarFaceId(),
+    'cambiar-pin': () => hojaPin(),
+    'olvide-pin': () => {
+      const bl = leerBloqueo();
+      const m = $('#candado .cand-msg');
+      if (bl && bl.cred) { m.textContent = 'Desbloquea con Face ID y cambia el PIN en Ajustes.'; return; }
+      if (prompt('Sin el PIN, la única forma de entrar es quitar el bloqueo BORRANDO los datos de la app (después puedes restaurar un respaldo). Para hacerlo, escribe BORRAR') !== 'BORRAR') return;
+      localStorage.setItem(CLAVE + '.borrado', JSON.stringify(S));
+      localStorage.removeItem(CLAVE); localStorage.removeItem(CLAVE_BLOQ);
+      S = null; vista = 'inicio'; desbloquear();
+    },
     respaldar: async () => {
       const ok = await compartirArchivo(`gastos-respaldo-${C.hoyISO()}.json`, JSON.stringify(S, null, 1), 'application/json');
       if (ok) cambiar(() => { S.config.ultimoRespaldo = new Date().toISOString(); }, { msg: 'Respaldo listo' });
@@ -1351,7 +1670,7 @@
     'a-sug-deuda': b => { const f = $('#a-deuda'); f.elements.nombre.value = b.dataset.n; f.elements.cuota.focus(); },
     'a-sug-meta': b => {
       const f = $('#a-meta'); f.elements.nombre.value = b.dataset.n; f.elements.emoji.value = b.dataset.x;
-      if (/emergencia/i.test(b.dataset.n) && Number(f.dataset.fondo) > 0) f.elements.objetivo.value = P(Number(f.dataset.fondo));
+      if (/emergencia/i.test(b.dataset.n) && Number(f.dataset.fondo) > 0) f.elements.objetivo.value = PV(Number(f.dataset.fondo));
       f.elements.aporte.focus();
     },
     'a-quitar': b => {
@@ -1389,9 +1708,20 @@
     if (fn) { e.preventDefault(); fn(b); }
   });
   document.addEventListener('submit', e => { e.preventDefault(); enviar(e.target); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && (e.target.name === 'frase' || (e.target.form && e.target.form.id === 'f-buscar'))) { e.preventDefault(); e.target.blur(); }
+  });
   document.addEventListener('change', e => {
     const t = e.target;
     if (t.id === 'archivo' && t.files[0]) { importar(t.files[0]); t.value = ''; return; }
+    if (t.dataset.actCambio) {
+      const a = t.dataset.actCambio, bl = leerBloqueo();
+      if (a === 'ocultar') acciones.ocultar();
+      if (a === 'bloqueo') { if (t.checked) { t.checked = false; hojaPin(); } else if (confirm('¿Quitar el PIN de la app?')) { localStorage.removeItem(CLAVE_BLOQ); render(); toast('PIN quitado'); } else t.checked = true; }
+      if (a === 'faceid' && bl) { if (t.checked) { t.checked = false; activarFaceId(); } else { bl.cred = null; localStorage.setItem(CLAVE_BLOQ, JSON.stringify(bl)); toast('Face ID desactivado'); } }
+      if (a === 'minutos' && bl) { bl.minutos = Number(t.value); localStorage.setItem(CLAVE_BLOQ, JSON.stringify(bl)); toast('Guardado'); }
+      return;
+    }
     if (t.dataset.tope) {
       const k = catDe(t.dataset.tope);
       if (k) { k.tope = Math.max(0, C.parseMonto(t.value) || 0); guardar(); }
@@ -1412,17 +1742,52 @@
       if (vista !== 'asistente') { toast('Guardado'); refrescarLuego(); }
     }
   });
+  // frase dictada o escrita: completa monto, categoría, descripción y medio
+  function aplicarFrase(f, texto) {
+    const r = C.interpretarFrase(S, texto);
+    if (r.monto) f.elements.monto.value = PV(r.monto);
+    if (r.desc) f.elements.desc.value = r.desc;
+    if (r.medio) f.elements.medio.value = r.medio;
+    if (r.cat) {
+      f.elements.cat.value = r.cat;
+      f.querySelectorAll('[data-campo=cat]').forEach(x => x.classList.toggle('sel', x.dataset.id === r.cat));
+    }
+  }
+  document.addEventListener('input', e => {
+    const t = e.target, f = t.form;
+    if (f && f.id === 'f-sueldo') {
+      const tot = (C.parseMonto(f.elements.pago.value) || 0) + (f.elements.qmonto ? C.parseMonto(f.elements.qmonto.value) || 0 : 0);
+      const el = $('#total-sueldo'); if (el) el.textContent = P(tot);
+      return;
+    }
+    if (f && f.id === 'f-buscar') return actualizarBusqueda(f);
+    if (f && f.id === 'f-gasto' && t.name === 'frase') return aplicarFrase(f, t.value);
+    if (f && f.id === 'f-gasto' && t.name === 'desc' && !f.elements.cat.value) {
+      const prev = S.movs.find(x => x.desc && C.normal(x.desc) === C.normal(t.value));
+      if (prev) aplicarFrase(f, t.value);
+    }
+  });
   // formatea los montos mientras se escriben: 15000 -> $15.000
   document.addEventListener('input', e => {
     const t = e.target;
     if (!t.classList.contains('in-monto')) return;
     const n = C.parseMonto(t.value);
-    t.value = isNaN(n) ? '' : P(n);
+    t.value = isNaN(n) ? '' : PV(n);
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') cerrarHoja(); });
-  document.addEventListener('visibilitychange', () => {   // al volver a la app otro día, que el mes y "hoy" se pongan al día
-    if (document.visibilityState === 'visible' && S && !$('#hoja').classList.contains('ver') && vista !== 'asistente') { render(); revisarSeguimiento(); }
+  document.addEventListener('visibilitychange', () => {
+    const bl = leerBloqueo();
+    if (document.visibilityState === 'hidden') {
+      ocultaDesde = Date.now();
+      if (bl || oculto) document.body.classList.add('velo');     // que no se vea en el selector de apps
+      return;
+    }
+    if (bl && S && !bloqueado && Date.now() - ocultaDesde >= (bl.minutos || 0) * 60000) return bloquear();
+    if (!bloqueado) document.body.classList.remove('velo');
+    // al volver a la app otro día, que el mes y "hoy" se pongan al día
+    if (S && !bloqueado && !$('#hoja').classList.contains('ver') && vista !== 'asistente') { render(); revisarSeguimiento(); }
   });
+  window.addEventListener('pagehide', () => { if (leerBloqueo()) document.body.classList.add('velo'); });
 
   // ================================================================ inicio
   S = cargar();
@@ -1438,6 +1803,7 @@
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost'))
     navigator.serviceWorker.register('sw.js').catch(() => {});
-  if (location.hash === '#nuevo' && S && vista !== 'asistente') hojaGasto();
+  if (S && leerBloqueo()) bloquear();
+  else if (location.hash === '#nuevo' && S && vista !== 'asistente') hojaGasto();
   else setTimeout(revisarSeguimiento, 600);
 })();
