@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Calc;
   const CLAVE = 'gastos-app.v1';          // la clave no cambia entre versiones de datos: normalizar() migra
-  const VERSION_APP = '2.4.0';
+  const VERSION_APP = '2.5.0';
 
   let S = null;                 // estado (ver Calc.estadoVacio)
   let vista = 'inicio';
@@ -165,6 +165,7 @@
     document.body.classList.remove('con-candado', 'velo');
     render();
     setTimeout(revisarSeguimiento, 300);
+    setTimeout(() => sincronizarBuzon(), 500);
   }
   function pintarPuntos(error) {
     const c = $('#candado'); if (!c) return;
@@ -524,6 +525,7 @@
     ${r.estado === 'actual' && (chipsRapidos('inicio') || S.config.applePay) ? `<section class="card rapidos-card"><div class="card-cab"><h3>Anotar rápido</h3><span>un toque</span></div>${chipsRapidos('inicio')}
       ${S.config.applePay ? '<button class="link" data-act="importar-ap">📥 Importar compras de Apple Pay</button>' : ''}</section>` : ''}
 
+    ${(() => { const n = S.movs.filter(m => m.revisar).length; return n ? `<button class="aviso" data-act="ver-revisar">🍏 ${plural(n, 'compra de Apple Pay', 'compras de Apple Pay')} sin categoría: tócame para elegirla</button>` : ''; })()}
     ${r.estado === 'actual' ? tarjetaSemana() : ''}
 
     ${tips.length ? `<section class="card consejos">
@@ -611,6 +613,48 @@
     try { navigator.vibrate && navigator.vibrate(12); } catch (e) { /* sin vibración */ }
   }
 
+  // ---------- buzón automático: el atajo deja cada compra como un issue en un repo privado de GitHub
+  // La llave vive aparte del estado (no viaja en los respaldos) y solo debe tener permiso de Issues en ese repo.
+  const CLAVE_BUZON = CLAVE + '.buzon';
+  const leerBuzon = () => { try { return JSON.parse(localStorage.getItem(CLAVE_BUZON)) || null; } catch (e) { return null; } };
+  const guardarBuzon = bz => localStorage.setItem(CLAVE_BUZON, JSON.stringify(bz));
+  let sincronizando = false, ultimaSync = 0;
+  async function pedirBuzon(bz, ruta = '', opciones = {}) {
+    const r = await fetch(`https://api.github.com/repos/${bz.repo}/issues${ruta}`, Object.assign({ cache: 'no-store' }, opciones, {
+      headers: Object.assign({ Authorization: 'Bearer ' + bz.token, Accept: 'application/vnd.github+json' }, opciones.headers || {}) }));
+    if (!r.ok) throw new Error(r.status === 401 ? 'la llave no sirve o ya venció' : r.status === 404 || r.status === 403
+      ? 'no encuentro el buzón o la llave no tiene permiso de Issues' : 'GitHub respondió ' + r.status);
+    return r;
+  }
+  async function sincronizarBuzon(manual = false) {
+    const bz = leerBuzon();
+    if (!bz || !bz.repo || !bz.token || !S || bloqueado || sincronizando) return;
+    if (!manual && Date.now() - ultimaSync < 45000) return;
+    if (!navigator.onLine) { if (manual) toast('Sin internet: lo reviso cuando vuelva la señal'); return; }
+    sincronizando = true; ultimaSync = Date.now();
+    try {
+      const issues = (await (await pedirBuzon(bz, '?state=open&per_page=100&sort=created&direction=asc')).json()).filter(i => !i.pull_request);
+      const leidas = issues.map(i => ({ n: i.number, compra: C.leerComprasApplePay(i.title)[0] || C.leerComprasApplePay(i.body || '')[0] })).filter(x => x.compra);
+      const cand = C.candidatosApplePay(S, leidas.map(x => x.compra));
+      if (cand.nuevas.length) {
+        const otros = S.categorias.find(c => C.normal(c.nombre) === 'otros') || S.categorias[S.categorias.length - 1];
+        const lista = cand.nuevas.slice(0, 3).map(x => `${x.desc} ${P(x.monto)}`).join(', ') + (cand.nuevas.length > 3 ? '…' : '');
+        cambiar(() => {
+          cand.nuevas.forEach(x => S.movs.push({ id: C.nuevoId(), creado: Date.now(), fecha: x.fecha, cat: x.cat || otros.id, desc: x.desc, monto: x.monto,
+            medio: x.medio, nota: x.tarjeta ? 'Apple Pay · ' + x.tarjeta : 'Apple Pay', revisar: !x.cat }));
+          S.importados = (S.importados || []).concat(cand.nuevas.map(x => x.clave)).slice(-3000);
+          S.config.applePay = Object.assign({}, S.config.applePay, { ultima: new Date().toISOString(), total: ((S.config.applePay || {}).total || 0) + cand.nuevas.length });
+        }, { conDeshacer: true, msg: `🍏 ${plural(cand.nuevas.length, 'compra anotada', 'compras anotadas')}: ${lista}` });
+      } else if (manual) toast('Al día: no hay compras nuevas ✓');
+      // las leídas se cierran en el buzón; si algo falla, igual no se repiten (se recuerdan en «importados»)
+      leidas.forEach(x => pedirBuzon(bz, '/' + x.n, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: 'closed' }) }).catch(() => {}));
+      Object.assign(bz, { ultima: new Date().toISOString(), error: null }); guardarBuzon(bz);
+    } catch (e) {
+      bz.error = e.message; guardarBuzon(bz);
+      if (manual) toast('Buzón: ' + e.message);
+    } finally { sincronizando = false; if (vista === 'ajustes' && !$('#hoja').classList.contains('ver')) render(); }
+  }
+
   // ---------- compras de Apple Pay (archivo que llena el atajo de iOS)
   let importPend = null;
   function elegirArchivoApplePay() {
@@ -654,7 +698,7 @@
     const c = catDe(m.cat);
     return `<button class="fila-mov" data-act="editar-mov" data-id="${m.id}">
       <span class="emo">${esc(c ? c.emoji : '?')}</span>
-      <div><b>${esc(m.desc || (c ? c.nombre : 'Gasto'))}</b><small>${m.desc && c ? esc(c.nombre) + ' · ' : ''}${esc(m.medio || '')}${m.nota ? ' · ' + esc(m.nota) : ''}</small></div>
+      <div><b>${esc(m.desc || (c ? c.nombre : 'Gasto'))}${m.revisar ? ' <i class="revisar">elige categoría</i>' : ''}</b><small>${m.desc && c ? esc(c.nombre) + ' · ' : ''}${esc(m.medio || '')}${m.nota ? ' · ' + esc(m.nota) : ''}</small></div>
       <span class="monto">${P(m.monto)}</span></button>`;
   }
 
@@ -1006,8 +1050,9 @@
       <div class="card-cab"><h3>🍏 Apple Pay automático</h3>${ap ? `<span>${ap.total} importados</span>` : ''}</div>
       <p class="nota izq">Cada vez que pagas con Apple Pay, un atajo del iPhone anota la compra en un archivo. Desde aquí la importas con dos toques y la app le pone la categoría.
         ${ap ? `<br><b>Última importación: ${new Date(ap.ultima).toLocaleDateString('es-CL')}</b>` : ''}</p>
-      <button class="primario" data-act="importar-ap">📥 Importar compras de Apple Pay</button>
-      <details class="detalle guia" ${ap ? '' : 'open'}><summary>Cómo crear el atajo (una sola vez, 3 minutos)</summary>
+      ${tarjetaBuzon()}
+      <button class="${leerBuzon() ? 'secundario' : 'primario'}" data-act="importar-ap">📥 Importar desde el archivo</button>
+      <details class="detalle guia" ${ap || leerBuzon() ? '' : 'open'}><summary>Cómo crear el atajo (una sola vez, 3 minutos)</summary>
         <ol>
           <li>Abre la app <b>Atajos</b> → pestaña <b>Automatización</b> → <b>+</b> (Nueva automatización).</li>
           <li>Elige <b>Transacción</b>. Marca tus tarjetas (<b>Tenpo</b> y <b>Banco Falabella</b>) y deja todas las categorías y comercios.</li>
@@ -1018,11 +1063,38 @@
             • <b>Fecha actual</b>: tócala → Formato de fecha <b>Personalizado</b> → <code>yyyy-MM-dd HH:mm</code>.<br>
             • <b>Importe</b>, <b>Comercio</b> y <b>Tarjeta o pase</b>: toca <b>Entrada del atajo</b> y elige esa propiedad (el nombre puede variar un poco según tu iOS).</li>
           <li>En la ruta del archivo escribe <code>Gastos/applepay.txt</code> y activa <b>Crear nueva línea</b>. Listo.</li>
+          <li><b>Para que sea automático</b> (con el buzón conectado): agrega otra acción, <b>«Obtener contenido de URL»</b>:<br>
+            • URL: <code>https://api.github.com/repos/${esc((leerBuzon() || {}).repo || 'usuario/gastos-buzon')}/issues</code><br>
+            • Método <b>POST</b> · Encabezados: <code>Authorization</code> = <code>Bearer</code> + espacio + tu llave, y <code>Accept</code> = <code>application/vnd.github+json</code><br>
+            • Cuerpo de la solicitud <b>JSON</b> → campo de texto <code>title</code> con la misma línea del paso 5.<br>
+            Deja también la acción del archivo: si pagas sin señal, la compra queda en el archivo y la importas a mano.</li>
         </ol>
         <p class="nota izq">Para importar: toca el botón de arriba → <b>Explorar</b> → <b>iCloud Drive</b> → <b>Atajos</b> → <b>Gastos</b> → <b>applepay.txt</b>. La próxima vez el iPhone recuerda la carpeta. No hace falta borrar el archivo: lo que ya importaste no se repite.</p>
         <p class="nota izq">Requiere iOS 17 o más nuevo. Las compras con la tarjeta física (sin Apple Pay) no pasan por el atajo: esas anótalas con +.</p>
       </details>
     </section>`;
+  }
+
+  function tarjetaBuzon() {
+    const bz = leerBuzon();
+    if (bz) return `<div class="buzon ok-box">
+        <b>⚡ Automático activado</b>
+        <small>Buzón <code>${esc(bz.repo)}</code> · ${bz.error ? `<span class="rojo">${esc(bz.error)}</span>` : bz.ultima ? 'revisado ' + new Date(bz.ultima).toLocaleString('es-CL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'aún sin revisar'}</small>
+        <div class="fila2"><button class="secundario" data-act="sync-buzon">🔄 Revisar ahora</button><button class="secundario" data-act="desconectar-buzon">Desconectar</button></div>
+      </div>`;
+    return `<details class="detalle buzon"><summary>⚡ Hacerlo 100% automático (sin importar)</summary>
+      <p class="nota izq">El atajo manda cada compra a un buzón privado en tu GitHub y la app la anota sola cada vez que la abres. El monto y el comercio quedan guardados en ese repositorio privado.</p>
+      <ol class="guia-ol">
+        <li>Crea una llave en <b>github.com/settings/personal-access-tokens/new</b> (con tu cuenta): <b>Only select repositories</b> → tu buzón · Permisos → <b>Issues: Read and write</b> · vencimiento a 1 año.</li>
+        <li>Pega aquí el buzón y la llave, y toca Conectar.</li>
+        <li>En tu atajo de Apple Pay agrega la acción <b>«Obtener contenido de URL»</b> (la guía de abajo, paso 7).</li>
+      </ol>
+      <form id="f-buzon">
+        <input name="repo" placeholder="usuario/gastos-buzon" autocomplete="off" autocapitalize="none" spellcheck="false">
+        <input name="token" type="password" placeholder="Llave (github_pat_…)" autocomplete="off" autocapitalize="none" spellcheck="false">
+        <button class="primario">Conectar</button>
+      </form>
+    </details>`;
   }
 
   function tarjetaPrivacidad() {
@@ -1405,6 +1477,18 @@
         });
         break;
       }
+      case 'f-buzon': {
+        const repo = v('repo').replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/+$/, ''), token = v('token');
+        if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return toast('Escribe el buzón como usuario/repositorio');
+        if (token.length < 20) return toast('Pega la llave completa');
+        toast('Probando la conexión…');
+        pedirBuzon({ repo, token }, '?state=open&per_page=1').then(() => {
+          guardarBuzon({ repo, token, ultima: null, error: null });
+          render(); toast('⚡ Buzón conectado. Desde ahora tus compras se anotan solas');
+          sincronizarBuzon(true);
+        }).catch(e => toast('No pude conectar: ' + e.message));
+        break;
+      }
       case 'f-importar': {
         const c = importPend; if (!c) return cerrarHoja();
         const elegidas = [];
@@ -1436,7 +1520,7 @@
           S.favoritos.push({ id: C.nuevoId(), desc: datos.desc || catDe(datos.cat).nombre, cat: datos.cat, monto, medio: datos.medio });
         cerrarHoja();
         cambiar(() => {
-          if (id) Object.assign(S.movs.find(m => m.id === id), datos);
+          if (id) { const mv = S.movs.find(m => m.id === id); Object.assign(mv, datos); delete mv.revisar; }
           else S.movs.push(Object.assign({ id: C.nuevoId(), creado: Date.now() }, datos));
           mesSel = C.mesDe(datos.fecha);
         }, { msg: id ? 'Gasto actualizado' : mensajeGasto(monto) });
@@ -1744,6 +1828,9 @@
     'guardar-ajustes': () => { render(); toast('Guardado ✓'); },
     'buscar-actualizacion': () => buscarActualizacion(),
     'importar-ap': () => elegirArchivoApplePay(),
+    'sync-buzon': () => sincronizarBuzon(true),
+    'desconectar-buzon': () => { if (confirm('¿Desconectar el buzón? La llave se borra de este teléfono (en GitHub sigue existiendo hasta que la borres allá).')) { localStorage.removeItem(CLAVE_BUZON); render(); toast('Buzón desconectado'); } },
+    'ver-revisar': () => { const m = S.movs.find(x => x.revisar); if (m) { mesSel = C.mesDe(m.fecha); hojaGasto(m); } },
     'guia-ap': () => { irA('ajustes'); setTimeout(() => { const s = $('#sec-applepay'); if (s) s.scrollIntoView({ behavior: 'smooth' }); }, 60); },
     ocultar: () => { oculto = !oculto; localStorage.setItem('gastos-app.v1.oculto', oculto ? '1' : '0'); render(); toast(oculto ? 'Montos ocultos 🙈' : 'Montos visibles 👁️'); },
     pin: b => teclaPin(b.dataset.d),
@@ -1908,6 +1995,7 @@
     if (!bloqueado) document.body.classList.remove('velo');
     // al volver a la app otro día, que el mes y "hoy" se pongan al día
     if (S && !bloqueado && !$('#hoja').classList.contains('ver') && vista !== 'asistente') { render(); revisarSeguimiento(); }
+    if (S && !bloqueado) sincronizarBuzon();
   });
   window.addEventListener('pagehide', () => { if (leerBloqueo()) document.body.classList.add('velo'); });
 
@@ -1957,4 +2045,6 @@
   if (S && leerBloqueo()) bloquear();
   else if (location.hash === '#nuevo' && S && vista !== 'asistente') hojaGasto();
   else setTimeout(revisarSeguimiento, 600);
+  if (S && !bloqueado) setTimeout(() => sincronizarBuzon(), 300);
+  window.addEventListener('online', () => sincronizarBuzon());
 })();

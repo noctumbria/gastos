@@ -433,3 +433,15 @@ body.con-candado { overflow: hidden; }
 .guia ol { padding-left: 20px; margin: 4px 0 8px; font-size: 14px; line-height: 1.5; }
 .guia li { margin-bottom: 8px; }
 .guia code { background: var(--fondo); border: 1px solid var(--linea); border-radius: 6px; padding: 1px 6px; font-size: 13px; }
+
+/* ---------- v2.5: buzón automático ---------- */
+.buzon { margin: 4px 0 12px; }
+.ok-box { background: var(--acento-bg); border-radius: 14px; padding: 12px 14px; }
+.ok-box b { color: var(--acento); display: block; }
+.ok-box small { display: block; margin: 2px 0 10px; word-break: break-all; }
+.ok-box .fila2 .secundario { margin: 0; background: var(--card); }
+.buzon summary { font-size: 15px; }
+#f-buzon input { width: 100%; border: 1px solid var(--linea); background: var(--fondo); border-radius: 12px; padding: 11px 12px; margin-bottom: 8px; min-height: 44px; font-family: ui-monospace, Menlo, monospace; font-size: 15px; }
+.guia-ol { padding-left: 20px; font-size: 14px; line-height: 1.5; }
+.guia-ol li { margin-bottom: 6px; }
+i.revisar { font-style: normal; font-size: 11px; font-weight: 600; color: var(--aviso); background: var(--aviso-bg); border-radius: 6px; padding: 1px 6px; margin-left: 4px; vertical-align: 1px; }
