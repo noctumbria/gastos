@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Calc;
   const CLAVE = 'gastos-app.v1';          // la clave no cambia entre versiones de datos: normalizar() migra
-  const VERSION_APP = '2.3.3';
+  const VERSION_APP = '2.3.4';
 
   let S = null;                 // estado (ver Calc.estadoVacio)
   let vista = 'inicio';
@@ -161,6 +161,7 @@
   function desbloquear() {
     bloqueado = false; intentos = 0; pinTecleado = '';
     const c = $('#candado'); if (c) { c.classList.remove('ver'); c.innerHTML = ''; }
+    if (recargaPendiente) { recargaPendiente = false; return location.reload(); }
     document.body.classList.remove('con-candado', 'velo');
     render();
     setTimeout(revisarSeguimiento, 300);
@@ -228,6 +229,7 @@
     if (foco) { const el = h.querySelector(foco); if (el) el.focus(); }   // en el mismo toque: iOS abre el teclado
   }
   function cerrarHoja() {
+    if (recargaPendiente) { recargaPendiente = false; setTimeout(() => location.reload(), 300); }
     $('#hoja').classList.remove('ver');
     document.body.classList.remove('con-hoja');
     setTimeout(() => { if (!$('#hoja').classList.contains('ver')) $('#hoja').innerHTML = ''; }, 250);
@@ -1039,6 +1041,7 @@
 
     <section class="card">
       <button class="peligro" data-act="borrar-todo">Borrar todos los datos</button>
+      <button class="secundario" data-act="buscar-actualizacion">🔄 Buscar actualización</button>
       <p class="nota">Versión ${VERSION_APP} · ${plural(S.movs.length, 'gasto')} anotados</p>
     </section>`;
   }
@@ -1651,6 +1654,7 @@
       if (i > 0) S.favoritos.splice(i - 1, 0, S.favoritos.splice(i, 1)[0]);
     }),
     'guardar-ajustes': () => { render(); toast('Guardado ✓'); },
+    'buscar-actualizacion': () => buscarActualizacion(),
     ocultar: () => { oculto = !oculto; localStorage.setItem('gastos-app.v1.oculto', oculto ? '1' : '0'); render(); toast(oculto ? 'Montos ocultos 🙈' : 'Montos visibles 👁️'); },
     pin: b => teclaPin(b.dataset.d),
     'pin-borrar': () => { pinTecleado = pinTecleado.slice(0, -1); pintarPuntos(); },
@@ -1817,6 +1821,35 @@
   });
   window.addEventListener('pagehide', () => { if (leerBloqueo()) document.body.classList.add('velo'); });
 
+  // ================================================================ actualizaciones
+  // El service worker nuevo se activa solo (skipWaiting + claim). Cuando toma el control, la página
+  // se recarga una vez para usar los archivos nuevos; si hay una hoja abierta, espera a que se cierre.
+  let swReg = null, recargaPendiente = false;
+  function registrarActualizaciones() {
+    const habiaControl = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; }).catch(() => {});
+    let recargado = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!habiaControl || recargado) return;
+      recargado = true;
+      if ($('#hoja').classList.contains('ver') || bloqueado) { recargaPendiente = true; return; }
+      location.reload();
+    });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && swReg) swReg.update().catch(() => {}); });
+  }
+  async function buscarActualizacion() {
+    toast('Buscando actualización…');
+    try {
+      const txt = await (await fetch('app.js?nc=' + Date.now(), { cache: 'no-store' })).text();
+      const nueva = (txt.match(/VERSION_APP = '([\d.]+)'/) || [])[1];
+      if (!nueva) return toast('No pude revisar. ¿Tienes internet?');
+      if (nueva === VERSION_APP) return toast(`Ya tienes la última versión (${VERSION_APP}) ✓`);
+      toast(`Actualizando a la versión ${nueva}…`);
+      if (swReg) await swReg.update().catch(() => {});
+      setTimeout(() => location.reload(), 2500);      // por si el cambio de service worker no recarga solo
+    } catch (e) { toast('No pude revisar. ¿Tienes internet?'); }
+  }
+
   // ================================================================ inicio
   S = cargar();
   if (S && !S.config.configurado) vista = 'asistente';
@@ -1830,7 +1863,7 @@
   render();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost'))
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    registrarActualizaciones();
   if (S && leerBloqueo()) bloquear();
   else if (location.hash === '#nuevo' && S && vista !== 'asistente') hojaGasto();
   else setTimeout(revisarSeguimiento, 600);
